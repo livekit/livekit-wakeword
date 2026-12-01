@@ -44,5 +44,19 @@ async def main():
 asyncio.run(main())
 ```
 
+The listener records from the system default microphone. To use another one, pass its PyAudio
+device index, e.g. `WakeWordListener(model, input_device_index=4)`. To list the indices:
+
+```python
+import pyaudio
+
+pa = pyaudio.PyAudio()
+for i in range(pa.get_device_count()):
+    info = pa.get_device_info_by_index(i)
+    if info["maxInputChannels"] > 0:
+        print(i, info["name"])
+pa.terminate()
+```
+
 From a clone of this repo: `uv run python client/python/examples/inference.py` (scores a clip) and
 `uv run --with pyaudio python client/python/examples/listener.py` (microphone).
