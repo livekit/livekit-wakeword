@@ -1777,7 +1777,7 @@ wheels = [
 
 [[package]]
 name = "livekit-wakeword"
-version = "2.1.3"
+version = "2.1.4"
 source = { editable = "." }
 dependencies = [
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
@@ -1851,7 +1851,7 @@ requires-dist = [
     { name = "huggingface-hub", marker = "extra == 'train'", specifier = ">=0.20" },
     { name = "librosa", marker = "extra == 'train'", specifier = ">=0.10" },
     { name = "livekit-wakeword", extras = ["train"], marker = "extra == 'tflite'" },
-    { name = "livekit-wakeword-bench", marker = "python_full_version >= '3.12' and extra == 'train'", specifier = ">=0.1.1" },
+    { name = "livekit-wakeword-bench", marker = "python_full_version >= '3.12' and extra == 'train'", specifier = ">=0.1.2" },
     { name = "numpy", specifier = ">=1.24" },
     { name = "onnx", marker = "extra == 'train'", specifier = ">=1.15" },
     { name = "onnx-graphsurgeon", marker = "extra == 'tflite'", specifier = ">=0.3.27" },
@@ -1889,7 +1889,7 @@ dev = [
 
 [[package]]
 name = "livekit-wakeword-bench"
-version = "0.1.1"
+version = "0.1.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aiohttp", marker = "python_full_version >= '3.12'" },
@@ -1910,9 +1910,9 @@ dependencies = [
     { name = "typer", marker = "python_full_version >= '3.12'" },
     { name = "wordfreq", marker = "python_full_version >= '3.12'" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/db/fc/65c54997828309685b3021868202ab2e9ccf3f85f113bb6913c3e83abdf6/livekit_wakeword_bench-0.1.1.tar.gz", hash = "sha256:7dd51f1155ac11d0efdb16289a42ef10fd2b4d9d88b4f7dc68438dd85b9eed97", size = 81877, upload-time = "2026-11-03T04:29:44.501Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/3b/af/980e89ba8dbfb3c9aa0838ebcc6745754a9e327f016bf24f8b16e720f087/livekit_wakeword_bench-0.1.2.tar.gz", hash = "sha256:472955f239ba2647b53fd46f63e40901aada26ed8a5ba57694c4a1db2e7b3f34", size = 81949, upload-time = "2026-12-01T08:01:14.957Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/db/cc/1c9eac6e733355044186cca01cdc929c087a8423b9f9b7513d434b745ca0/livekit_wakeword_bench-0.1.1-py3-none-any.whl", hash = "sha256:0551e189a1b032dd5e38ce2dc36fa466a0a6a708b3e09ea793070fb4b335e21a", size = 94253, upload-time = "2026-11-03T04:29:43.034Z" },
+    { url = "https://files.pythonhosted.org/packages/05/c6/19f941c94d5124aee133b061ca9d94910a46a9c618965aa0e7a19c790b9a/livekit_wakeword_bench-0.1.2-py3-none-any.whl", hash = "sha256:230609c727f00ec80fb02a9fdeb53d183264f5a84debfa9aac58824df421773f", size = 94324, upload-time = "2026-12-01T08:01:13.57Z" },
 ]
 
 [[package]]
