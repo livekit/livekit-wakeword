@@ -98,6 +98,7 @@ run. Use a [ready-made model](#models) or one you trained yourself.
 | Swift | [Swift README](https://github.com/livekit/livekit-wakeword/blob/main/client/swift/README.md) | [SwiftUI demo for iOS and macOS, with setup instructions](https://github.com/livekit/livekit-wakeword/blob/main/client/swift/Example/README.md) |
 | JavaScript | [JavaScript README](https://github.com/livekit/livekit-wakeword/blob/main/client/js/README.md) | [Browser demo with a live score meter](https://github.com/livekit/livekit-wakeword/tree/main/client/js/example) |
 | ESP32 | [ESP32 README](https://github.com/livekit/livekit-wakeword/blob/main/client/esp32/README.md) | [I2S microphone detection](https://github.com/livekit/livekit-wakeword/tree/main/client/esp32/examples/i2s_mic) · [Wake word to LiveKit agent](https://github.com/livekit/livekit-wakeword/tree/main/client/esp32/examples/livekit_agent) · [Build and flash instructions](https://github.com/livekit/livekit-wakeword/blob/main/client/esp32/README.md#examples) |
+| ROS 2 | [ROS 2 Wrapper README](https://github.com/livekit/livekit-wakeword-ros/blob/main/README.md) | [Run in a Docker Container](https://github.com/livekit/livekit-wakeword-ros/blob/main/docs/docker.md) |
 
 ## Models
 
