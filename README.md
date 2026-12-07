@@ -124,6 +124,11 @@ false alarms per hour on the bench's conversational speech; raise the threshold 
 
 ## Train a wake word
 
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/livekit/livekit-wakeword/blob/main/notebooks/train_wake_word.ipynb)
+No GPU? The [Colab notebook](https://github.com/livekit/livekit-wakeword/blob/main/notebooks/train_wake_word.ipynb)
+runs the steps below on a Colab GPU, lets you try the model with your microphone, and downloads
+it. You still need LiveKit credentials (step 1).
+
 You need a CUDA GPU or an Apple silicon Mac, [uv](https://docs.astral.sh/uv/) and a LiveKit Cloud project
 for speech generation through LiveKit Inference TTS. Allow for a few thousand clips per phrase; see
 [LiveKit usage and quota](https://github.com/livekit/livekit-wakeword/blob/main/client/python/TRAINING.md#livekit-usage-and-quota)
