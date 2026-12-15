@@ -233,7 +233,8 @@ evaluation.
 
 LiveKit WakeWord uses [LiveKit Inference](https://docs.livekit.io/agents/models/tts/) to generate
 thousands of realistic voice samples from many voices and TTS providers. That variety is one of the
-ways the models work in the real world, and it means training a model has a small cost.
+ways the models work in the real world. It means training a model has a small cost, which LiveKit
+covers for you: **training a model is free.**
 
 With the default settings, `setup` generates 1,650 training clips across four providers. For
 "hey livekit":
@@ -246,10 +247,10 @@ With the default settings, `setup` generates 1,650 training clips across four pr
 | xAI `tts-1` | $15 | 420 | $0.17 |
 | **Total** | | **1,650** | **$1.60** |
 
-Prices are LiveKit Inference's [Build plan rates](https://livekit.io/pricing). You pay per character
+Prices are LiveKit Inference's [Build plan rates](https://livekit.io/pricing). TTS is priced per character
 of text sent to TTS, so the cost depends on the phrase: other English phrases cost about the same,
 and languages written with fewer characters cost less (你好万事通 cost $0.68). The free Build plan
-includes $2.50 of inference credits, so training a model fits within them at no cost.
+includes $2.50 of inference credits, which covers it.
 
 `--eval` also generates a held-out test set (another 1,150 clips, about $1.15) for `eval` to score
 the model on. It has no effect on the model, so leave it out to stay within the free credits; `eval`
