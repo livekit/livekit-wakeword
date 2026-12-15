@@ -233,8 +233,8 @@ evaluation.
 
 LiveKit WakeWord uses [LiveKit Inference](https://docs.livekit.io/agents/models/tts/) to generate
 thousands of realistic voice samples from many voices and TTS providers. That variety is one of the
-ways the models work in the real world. It means training a model has a small cost, which LiveKit
-covers for you: **training a model is free.**
+ways the models work in the real world. It means training a model has a small cost, which LiveKit's
+free credits cover for you: **training a model is free.**
 
 With the default settings, `setup` generates 1,650 training clips across four providers. For
 "hey livekit":
