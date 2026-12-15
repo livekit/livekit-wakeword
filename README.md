@@ -246,9 +246,10 @@ With the default settings, `setup` generates 1,650 training clips across four pr
 | xAI `tts-1` | $15 | 420 | $0.17 |
 | **Total** | | **1,650** | **$1.60** |
 
-Prices are the Build plan's [LiveKit Inference rates](https://livekit.io/pricing); the cost varies a little
-with the phrase. The free Build plan includes $2.50 of inference credits, so training a model
-fits within them at no cost.
+Prices are LiveKit Inference's [Build plan rates](https://livekit.io/pricing). You pay per character
+of text sent to TTS, so the cost depends on the phrase: other English phrases cost about the same,
+and languages written with fewer characters cost less (你好万事通 cost $0.68). The free Build plan
+includes $2.50 of inference credits, so training a model fits within them at no cost.
 
 `--eval` also generates a held-out test set (another 1,150 clips, about $1.15) for `eval` to score
 the model on. It has no effect on the model, so leave it out to stay within the free credits; `eval`
