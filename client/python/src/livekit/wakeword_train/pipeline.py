@@ -19,6 +19,9 @@ logger = logging.getLogger(__name__)
 # share of training clips with overlapping talkers (party scenes); calibration keeps the plain mix
 STANDARD_P_PARTY = 0.3
 MICRO_P_PARTY = 0.6
+# TTS models for the training speech; bench keeps the voices that speak the phrase's language.
+# The test set (`setup --eval`) uses bench's own catalog.
+TRAIN_TTS = ["cartesia/sonic-3", "inworld/inworld-tts-2-flash", "xai/tts-1", "rime/mistv3"]
 
 
 QUOTA_DOCS = (
@@ -154,6 +157,8 @@ def _generate(
 
     if config.concurrency:
         knobs["tts__concurrency"] = config.concurrency
+    if "test" not in splits:  # the held-out test set stays on bench's catalog
+        knobs.setdefault("tts__models", json.dumps(TRAIN_TTS))
     for word, arpabet in config.pronunciations.items():  # JSON-quoted: bench parses knobs as YAML
         knobs[f"pronunciations__{word.lower()}"] = json.dumps(arpabet)
     if hard_negatives and config.hard_negatives:

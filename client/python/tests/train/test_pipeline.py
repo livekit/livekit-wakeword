@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -254,6 +255,10 @@ def test_generate_knobs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
     assert calls[-1]["pronunciations__zork"] == '"Z AO1 R K"' and "tts__phonemes" not in calls[-1]
     pipeline._generate(WakeWordConfig(wakeword="xin chào", language="vi"), tmp_path, ["train"])
     assert calls[-1]["tts__phonemes"] is False and "pronunciations__xin" in calls[-1]
+    # training speech uses the trainer's TTS models; the test set keeps bench's catalog
+    assert json.loads(str(calls[-1]["tts__models"])) == pipeline.TRAIN_TTS
+    pipeline._generate(cfg, tmp_path, ["test"])
+    assert "tts__models" not in calls[-1]
 
 
 def test_default_aug_follows_the_log_mel_floor() -> None:
