@@ -39,10 +39,12 @@ if __name__ == "__main__":  # required: training starts worker processes (spawne
    training speech will say it (two voices per TTS provider), shows how each word is pronounced
    (marking readings guessed from parts of a word, such as live + kit) and asks how they sound.
    **Listen to them, especially for brand names**: TTS often gets them wrong, and a model trained
-   on a wrong pronunciation misses the real wake word without any error. From the menu you can
-   pick another reading or type ARPAbet (English), change what the voices say (`say`, for
-   plain-text voices: other languages, and English phrases made only of dictionary words), add
-   close-sounding negatives, or cancel; every change is saved to the config and makes new samples.
+   on a wrong pronunciation misses the real wake word without any error. If they sound wrong,
+   pick **Wrong, fix how it's said**: in English you choose the word and another reading (or
+   type ARPAbet), which also leaves out plain-text voices since they cannot follow it; in other
+   languages you spell the phrase the way it should sound (`say`). Each fix is saved to the
+   config and makes new samples. For other languages, which get no automatic close-sounding
+   phrases, `setup` then asks for a few that must not wake the model (`hard_negatives`).
    Without a terminal (scripts, CI, notebooks) `setup` writes the samples, prints where they are
    and goes on; `--yes` skips them, `--preview` makes them and stops. `--eval` also generates the held-out test set, which
    includes the `hard_negatives`. If TTS requests still fail after retries, `setup` reports an
@@ -74,7 +76,7 @@ from the same directory so they can find the settings saved by `setup`. Each com
 |---|---|---|
 | `setup` | `--language`, `-l` | Language of the phrase (ISO 639-1, such as `es` or `ja`); defaults to `en` for a new config. See [multilingual wake words](../../README.md#train-a-wake-word). |
 | `setup` | `--pronounce WORD=ARPABET` | Pronunciation of an English word outside the dictionary, such as `"zork=Z AO1 R K"`; repeat for several words. Saved in the config. |
-| `setup` | `--say TEXT` | What plain-text voices say instead of the phrase, spelt the way it sounds (other languages, such as `"hola laivkit"`); the phrase and model name stay. `""` clears it. Saved in the config. |
+| `setup` | `--say TEXT` | Languages other than English: what the voices say instead of the phrase, spelt the way it sounds, such as `"hola laivkit"`; the phrase and model name stay. `""` clears it. Saved in the config. |
 | `setup` | `--yes`, `-y` | Generate without the samples and the question. |
 | `setup` | `--preview` | Only make the samples to listen to, then stop. |
 | `setup` | `--hard-negative PHRASE` | A close-sounding phrase the model must not fire on, such as `"hey rabbit"` or `"喂小机"`; repeat for several. Added to `hard_negatives` in the config. |
@@ -151,7 +153,7 @@ same directory without additional flags.
 |---|---|---|
 | `language` | `en` | TTS voices; phrases can be in any language and script |
 | `pronunciations` | none | ARPAbet for English words outside the dictionary, e.g. `zork: Z AO1 R K` (`setup --pronounce`) |
-| `say` | none | what plain-text voices say instead of the phrase, spelt the way it sounds (`setup --say`) |
+| `say` | none | languages other than English: what the voices say instead of the phrase, spelt the way it sounds (`setup --say`) |
 | `hard_negatives` | none | close-sounding phrases the model must not fire on, e.g. `[hey rabbit]` or `[喂小机, 嘿小七]` (`setup --hard-negative`); English adds automatic ones, other languages have only these. English words outside the dictionary need `pronunciations`. Run `setup` after changing them |
 | `plan` / `concurrency` | `build` / none | LiveKit plan sets concurrent TTS requests (build 5, ship 20, scale 50); `concurrency` overrides it |
 | `n_positive`, `n_confusable`, `n_sentence` | 500, 500, 150 | generated clips per category (`--clips` scales all three; `n_positive` doubles for phrases with no plain-text positives, e.g. brand names) |

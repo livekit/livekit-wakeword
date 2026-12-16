@@ -58,8 +58,8 @@ class WakeWordConfig(BaseModel):
     )
     say: str | None = Field(
         None,
-        description="What plain-text TTS voices say instead of the phrase, spelt the way it "
-        'sounds (e.g. "hola laivkit"); the phrase and model name stay',
+        description="Languages other than English: what TTS says instead of the phrase, spelt "
+        'the way it sounds (e.g. "hola laivkit"); the phrase and model name stay',
     )
     hard_negatives: list[str] = Field(
         default_factory=list,
@@ -97,6 +97,12 @@ class WakeWordConfig(BaseModel):
         said = [p for p in self.hard_negatives if says_phrase(p, self.wakeword)]
         if said:  # they would teach the model not to fire on the wake word
             raise ValueError(f"hard_negatives must not say the wake word: {', '.join(said)}")
+        return self
+
+    @model_validator(mode="after")
+    def _say_is_not_english(self) -> WakeWordConfig:
+        if self.say and is_english(self.language):  # English is steered with phonemes
+            raise ValueError("say is for languages other than English: use pronunciations")
         return self
 
     @property

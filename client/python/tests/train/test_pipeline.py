@@ -158,14 +158,13 @@ def test_setup_regenerates_when_clip_counts_change(
     pipeline.run_setup(same)  # the dictionary's own reading: the same clips
     assert len(made) == 4
     fixed = bigger.model_copy(update={"pronunciations": {"test": "T IY1 S T"}})
-    pipeline.run_setup(fixed)
-    assert [m[:2] for m in made[4:]] == [("steered", True)]
+    pipeline.run_setup(fixed)  # and plain-text voices, which cannot follow it, are left out
+    assert made[4:] == [("steered", True, 4000)]
+    assert pipeline.train_datasets(fixed) == [str(fixed.dataset_dir / "steered")]
     pipeline.run_setup(fixed)
     assert len(made) == 5
     pipeline.run_setup(bigger)  # dropping it is a change too: back to the dictionary's reading
-    assert [m[:2] for m in made[5:]] == [("steered", True)]
-    pipeline.run_setup(bigger.model_copy(update={"say": "hey tessed"}))  # plain-text only
-    assert [m[:2] for m in made[6:]] == [("natural", True)]
+    assert made[5:] == [("steered", True, 2000)]  # the plain-text set is still up to date
 
 
 def test_cli_overrides_are_validated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -287,10 +286,11 @@ def test_generate_knobs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
     # `say`: what plain-text voices say; phoneme-steered sets keep the phrase
     said = vi.model_copy(update={"say": "sin chao"})
     assert "Sin Chao" in yaml.safe_load(pipeline._knobs(said, "natural")["positive_texts"])
-    hey = WakeWordConfig(wakeword="hey robot", say="hey row bot")
-    assert "positive_texts" not in pipeline._knobs(hey, "steered")
-    assert "Hey Row Bot" in yaml.safe_load(pipeline._knobs(hey, "natural")["positive_texts"])
-    assert pipeline.says_plain_text(hey) and not pipeline.says_plain_text(cfg)
+    assert "positive_texts" not in pipeline._knobs(cfg, "steered")
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError, match="say is for languages other than English"):
+        WakeWordConfig(wakeword="hey robot", say="hey row bot")  # English: pronunciations
 
 
 def test_default_aug_follows_the_log_mel_floor() -> None:

@@ -159,9 +159,13 @@ def _steered(config: WakeWordConfig, kind: str) -> bool:
     return phoneme_steered(config) and kind != "natural"
 
 
-def says_plain_text(config: WakeWordConfig) -> bool:
-    """Whether some training set is said as plain text (`say` applies to those)."""
-    return any(not _steered(config, k) for k in _wanted(config))
+def _pinned(config: WakeWordConfig) -> bool:
+    """Whether `pronunciations` change how the phrase is said: then plain-text voices, which
+    cannot follow them, are left out."""
+    from livekit_wakeword_bench.phonemes import arpabet_string
+
+    given = {k.lower(): v for k, v in config.pronunciations.items()}
+    return bool(arpabet_string(config.wakeword) != arpabet_string(config.wakeword, given))
 
 
 def _knobs(config: WakeWordConfig, kind: str, confusables: bool = True) -> dict[str, Any]:
@@ -358,7 +362,7 @@ def _wanted(config: WakeWordConfig) -> dict[str, tuple[int, int, int]]:
     n_pos, n_conf, n_sent = config.n_positive, config.n_confusable, config.n_sentence
     if not phoneme_steered(config):  # plain text only: one set with everything
         return {"natural": (2 * n_pos, n_conf, n_sent)}
-    if not natural_positives_help(config.wakeword, config.language):
+    if not natural_positives_help(config.wakeword, config.language) or _pinned(config):
         # steered clips make up the whole positive share when there are no plain-text ones
         return {"steered": (2 * n_pos, n_conf, n_sent)}
     return {"steered": (n_pos, n_conf, n_sent), "natural": (n_pos, 0, 0)}

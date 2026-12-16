@@ -90,7 +90,7 @@ def test_no_samples_when_the_speech_is_up_to_date(
 def test_fixing_a_pronunciation_makes_new_samples(
     setup_env: dict[str, list[Any]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    answers(monkeypatch, ("word", "livekit"), "L IH1 V | K IH2 T", "go")
+    answers(monkeypatch, "fix", "livekit", "L IH1 V | K IH2 T", "go")
     r = CliRunner().invoke(cli.app, ["setup", "-w", "hey livekit"])
     assert r.exit_code == 0, r.output
     saved = load_config("hey_livekit.yaml")
@@ -101,7 +101,7 @@ def test_fixing_a_pronunciation_makes_new_samples(
 
 
 def test_typed_arpabet(setup_env: dict[str, list[Any]], monkeypatch: pytest.MonkeyPatch) -> None:
-    answers(monkeypatch, ("word", "livekit"), "", "l ay1 v k ih0 t", "go")
+    answers(monkeypatch, "fix", "livekit", "", "l ay1 v k ih0 t", "go")
     assert CliRunner().invoke(cli.app, ["setup", "-w", "hey livekit"]).exit_code == 0
     assert load_config("hey_livekit.yaml").pronunciations == {"livekit": "L AY1 V K IH0 T"}
 
@@ -114,39 +114,32 @@ def test_cancel_generates_nothing(
     assert r.exit_code == 0 and setup_env["setup"] == []
 
 
-def test_negatives_and_say(
+def test_other_languages_respell_and_name_lookalikes(
     setup_env: dict[str, list[Any]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    answers(
-        monkeypatch,
-        ("negatives", None),
-        "你好小勒",
-        "",
-        ("say", None),
-        "你好小悦",
-        "go",
-    )
+    answers(monkeypatch, "fix", "你好小悦", "go", "你好小勒", "")
     r = CliRunner().invoke(cli.app, ["setup", "-w", "你好小乐", "-l", "zh"])
     assert r.exit_code == 0, r.output
     saved = load_config("你好小乐.yaml")
-    assert saved.hard_negatives == ["你好小勒"] and saved.say == "你好小悦"
-    # new negatives do not change how the phrase sounds; what the voices say does
-    assert [c.say for c in setup_env["samples"]] == [None, "你好小悦"]
+    assert saved.say == "你好小悦" and saved.hard_negatives == ["你好小勒"]
+    assert [c.say for c in setup_env["samples"]] == [None, "你好小悦"]  # new samples
     assert setup_env["setup"] == [saved]
 
 
-def test_menu_offers_what_applies() -> None:
-    def labels(cfg: WakeWordConfig) -> list[str]:
-        return [label for label, _ in cli._actions(cfg, 1650)]
+def test_another_reading_leaves_out_plain_text_voices(
+    setup_env: dict[str, list[Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    answers(monkeypatch, "fix", "santa", "S AE1 N AH0", "go")  # no look-alike question in English
+    assert CliRunner().invoke(cli.app, ["setup", "-w", "hey santa"]).exit_code == 0
+    saved = load_config("hey_santa.yaml")
+    assert saved.pronunciations == {"santa": "S AE1 N AH0"}
+    assert list(pipeline._wanted(WakeWordConfig(wakeword="hey santa"))) == ["steered", "natural"]
+    assert pipeline._wanted(saved) == {"steered": (1000, 500, 150)}  # they would say it their way
 
-    hey = labels(WakeWordConfig(wakeword="hey livekit"))
-    assert hey[0] == "Good, generate 1,650 clips" and 'Change how "livekit" is said' in hey
-    assert "Change what the voices say…" not in hey
-    live = labels(WakeWordConfig(wakeword="go live"))  # live / live music
-    assert 'Change how "live" is said' in live and 'Change how "go" is said' not in live
-    zh = labels(WakeWordConfig(wakeword="你好小乐", language="zh"))
-    assert "Change what the voices say…" in zh and not any("said" in x for x in zh)
-    assert "Add close-sounding negatives… (recommended)" in zh
+
+def test_say_is_not_for_english(setup_env: dict[str, list[Any]]) -> None:
+    r = CliRunner().invoke(cli.app, ["setup", "-w", "hey robot", "--say", "hey row bot"])
+    assert r.exit_code == 1 and "say is for languages other than English" in r.output
 
 
 def test_samples_are_made_like_the_sets(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -158,7 +151,7 @@ def test_samples_are_made_like_the_sets(tmp_path: Path, monkeypatch: pytest.Monk
     monkeypatch.setattr(
         livekit_wakeword_bench, "preview", lambda phrase, out, **kw: calls.append((out, kw)) or []
     )
-    cfg = WakeWordConfig(wakeword="hey test", data_dir=tmp_path, say="hey tessed")
+    cfg = WakeWordConfig(wakeword="hey test", data_dir=tmp_path)
     pipeline.preview_speech(cfg)
     assert [out.name for out, _ in calls] == ["steered", "natural"]
     for out, kw in calls:

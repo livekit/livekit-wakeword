@@ -168,8 +168,8 @@ def setup(
     say: str | None = typer.Option(
         None,
         "--say",
-        help="What plain-text voices say, spelt the way it sounds (e.g. other languages: "
-        '"hola laivkit"); the phrase stays. "" clears it',
+        help="Languages other than English: what the voices say, spelt the way it sounds "
+        '(e.g. "hola laivkit"); the phrase stays. "" clears it',
     ),
     hard_negative: list[str] | None = typer.Option(
         None,
@@ -251,10 +251,10 @@ def setup(
 
 
 def _review(ui: UI, cfg: WakeWordConfig, path: Path, preview_only: bool) -> WakeWordConfig:
-    """Samples to listen to, then (at a terminal) fix what sounds wrong until the user is happy;
-    every change is saved to `path`. Returns the config to generate with; exits when cancelled
-    or with `preview_only`."""
-    from .pipeline import pending_clips, preview_speech
+    """Samples to listen to, then (at a terminal) fix how the phrase is said until it sounds
+    right; every change is saved to `path`. Returns the config to generate with; exits when
+    cancelled or with `preview_only`."""
+    from .pipeline import pending_clips, phoneme_steered, preview_speech
 
     stale = True
     while True:
@@ -266,39 +266,39 @@ def _review(ui: UI, cfg: WakeWordConfig, path: Path, preview_only: bool) -> Wake
         if preview_only:
             ui.done("Samples ready", f"Generate when they sound right: setup -w {cfg.wakeword!r}")
             raise typer.Exit()
-        actions = _actions(cfg, pending_clips(cfg))
-        choice = ui.select("How do they sound?", actions, default="go")
+        choice = ui.select(
+            "How do the samples sound?",
+            [
+                (f"Right, generate {pending_clips(cfg):,} clips", "go"),
+                ("Wrong, fix how it's said", "fix"),
+                ("Cancel", "cancel"),
+            ],
+            default="go",
+        )
         if choice == "go":
-            return cfg
-        if choice is None or choice == "cancel":
+            return _ask_lookalikes(ui, cfg, path)
+        if choice != "fix":  # cancel, or Ctrl+C
             ui.done(
                 "Nothing generated",
                 f"Your settings are in {escape(str(path))}; run setup again when ready.",
             )
             raise typer.Exit()
-        what, word = choice
-        if what == "word":
-            new = _change_word(ui, cfg, word)
-        elif what == "say":
-            new = _change_say(ui, cfg)
-        else:
-            new = _add_negatives(ui, cfg)
+        new = _fix_pronunciation(ui, cfg) if phoneme_steered(cfg) else _respell(ui, cfg)
         if new is not None and new != cfg:
             cfg = new
             cfg.save(path)
-            stale = what != "negatives"  # negatives do not change how the phrase sounds
+            stale = True
             ui.step(f"Saved to {escape(str(path))}")
 
 
 def _show_samples(ui: UI, cfg: WakeWordConfig, clips: list[PreviewClip]) -> None:
     from livekit_wakeword_bench.phonemes import read_phrase
 
-    from .pipeline import phoneme_steered, preview_dir, says_plain_text, setup_warnings
+    from .pipeline import phoneme_steered, preview_dir, setup_warnings
 
     if phoneme_steered(cfg):
-        readings = read_phrase(cfg.wakeword, cfg.pronunciations)
         rows = []
-        for r in readings:
+        for r in read_phrase(cfg.wakeword, cfg.pronunciations):
             if r.source == "compound":
                 note = f"[yellow]▲ guessed: {' + '.join(r.parts)}, please check[/]"
             elif r.source == "given":
@@ -315,12 +315,11 @@ def _show_samples(ui: UI, cfg: WakeWordConfig, clips: list[PreviewClip]) -> None
             for w, ipa, a, note in rows
         ]
         ui.step("Pronunciation", *lines)
-    if says_plain_text(cfg):
+    else:
         said = escape(cfg.say or cfg.wakeword)
         ui.step(
-            "Plain-text voices read" + (" (your spelling)" if cfg.say else ""),
-            f'[bold]"{said}"[/] as written: listen for stress, ambiguous spellings and how names '
-            "and English words are said",
+            "The voices read" + (" your spelling" if cfg.say else ""),
+            f'[bold]"{said}"[/] as written: listen for stress, ambiguous spellings and names',
         )
     made = [c for c in clips if c.path is not None]
     models = sorted({c.model.split("/")[0] for c in clips})
@@ -329,8 +328,9 @@ def _show_samples(ui: UI, cfg: WakeWordConfig, clips: list[PreviewClip]) -> None
     if failed:
         lines.append(f"[yellow]{len(failed)} failed: {', '.join(c.voice for c in failed)}[/]")
     ui.step(f"{len(made)} samples ready, have a listen", *lines)
-    for warning in setup_warnings(cfg):
-        ui.warn(warning)
+    if not ui.interactive:  # at a terminal, setup asks for them instead
+        for warning in setup_warnings(cfg):
+            ui.warn(warning)
     if len(models) == 1:
         ui.warn(
             f"Only {models[0]} speaks {cfg.language!r}: the model hears little voice variety, so "
@@ -338,50 +338,34 @@ def _show_samples(ui: UI, cfg: WakeWordConfig, clips: list[PreviewClip]) -> None
         )
 
 
-def _actions(cfg: WakeWordConfig, n_clips: int) -> list[tuple[str, Any]]:
-    from livekit_wakeword_bench.phonemes import read_phrase
-
-    from .config import is_english
-    from .pipeline import phoneme_steered, says_plain_text
-
-    actions: list[tuple[str, Any]] = [(f"Good, generate {n_clips:,} clips", "go")]
-    if phoneme_steered(cfg):
-        # words whose reading may be wrong: guessed, yours, or one of several (live, read)
-        unsure = [
-            r.word
-            for r in read_phrase(cfg.wakeword, cfg.pronunciations)
-            if r.source != "dictionary" or r.alternatives
-        ]
-        actions += [(f'Change how "{w}" is said', ("word", w)) for w in unsure]
-    if says_plain_text(cfg):
-        actions.append(("Change what the voices say…", ("say", None)))
-    needed = not is_english(cfg.language) and not cfg.hard_negatives
-    actions.append(
-        (
-            "Add close-sounding negatives…" + (" (recommended)" if needed else ""),
-            ("negatives", None),
-        )
-    )
-    actions.append(("Cancel", "cancel"))
-    return actions
-
-
-def _change_word(ui: UI, cfg: WakeWordConfig, word: str) -> WakeWordConfig | None:
+def _fix_pronunciation(ui: UI, cfg: WakeWordConfig) -> WakeWordConfig | None:
+    """English: pick how a word sounds (another reading, or ARPAbet)."""
     from livekit_wakeword_bench.phonemes import read_phrase, to_ipa, validate_arpabet
 
-    r = next(r for r in read_phrase(cfg.wakeword, cfg.pronunciations) if r.word == word)
+    readings = read_phrase(cfg.wakeword, cfg.pronunciations)
+    r = readings[0]
+    if len(readings) > 1:
+        unsure = next((x for x in readings if x.source != "dictionary" or x.alternatives), r)
+        word = ui.select(
+            "Which word sounds wrong?",
+            [(f"{x.word}  /{x.ipa or '?'}/", x.word) for x in readings],
+            default=unsure.word,
+        )
+        if word is None:
+            return None
+        r = next(x for x in readings if x.word == word)
     choices: list[tuple[str, str]] = []
     if r.arpabet:
-        choices.append((f"{r.arpabet}  /{r.ipa}/  current", r.arpabet))
+        choices.append((f"/{r.ipa}/  {r.arpabet}  (now)", r.arpabet))
     for alt in r.alternatives:
-        choices.append((f"{alt}  /{to_ipa(alt.replace('|', ' ').split())}/", alt))
-    choices.append(("Type ARPAbet…", ""))
-    picked = ui.select(f'How should "{word}" sound?', choices, default=r.arpabet or "")
+        choices.append((f"/{to_ipa(alt.replace('|', ' ').split())}/  {alt}", alt))
+    choices.append(("Type it in ARPAbet…", ""))
+    picked = ui.select(f'How should "{r.word}" sound?', choices, default=r.arpabet or "")
     if picked is None:
         return None
     if not picked:
         picked = ui.ask(
-            f'ARPAbet for "{word}" (1 = stressed vowel, e.g. L AY1 V K IH2 T)',
+            f'ARPAbet for "{r.word}" (1 marks the stressed vowel, e.g. L AY1 V K IH2 T)',
             default=r.arpabet or "",
             validate=lambda t: validate_arpabet(t.upper()),
         )
@@ -389,12 +373,14 @@ def _change_word(ui: UI, cfg: WakeWordConfig, word: str) -> WakeWordConfig | Non
             return None
     if picked == r.arpabet:
         return None
-    return with_changes(cfg, pronunciations={**cfg.pronunciations, word: picked.upper()})
+    return with_changes(cfg, pronunciations={**cfg.pronunciations, r.word: picked.upper()})
 
 
-def _change_say(ui: UI, cfg: WakeWordConfig) -> WakeWordConfig | None:
+def _respell(ui: UI, cfg: WakeWordConfig) -> WakeWordConfig | None:
+    """Other languages: spell the phrase the way it should sound (`say`)."""
     text = ui.ask(
-        "What should the voices say? Spell it the way it sounds (empty: the phrase itself)",
+        "Spell it the way it should sound (stress marks, another character, a respelling); "
+        "your wake phrase stays",
         default=cfg.say or cfg.wakeword,
     )
     if text is None:
@@ -403,37 +389,29 @@ def _change_say(ui: UI, cfg: WakeWordConfig) -> WakeWordConfig | None:
     return with_changes(cfg, say=text if text and text != cfg.wakeword else None)
 
 
-def _add_negatives(ui: UI, cfg: WakeWordConfig) -> WakeWordConfig | None:
-    from livekit_wakeword_bench.phonemes import read_phrase
+def _ask_lookalikes(ui: UI, cfg: WakeWordConfig, path: Path) -> WakeWordConfig:
+    """Other languages get no automatic close-sounding phrases (hard negatives): ask for a few,
+    once, before generating."""
+    from .config import is_english, says_phrase
 
-    from .config import says_phrase
-    from .pipeline import phoneme_steered
-
-    def problem(text: str) -> str | None:
-        if not text.strip():
-            return None
-        if says_phrase(text, cfg.wakeword):
-            return "it says the wake word"
-        if phoneme_steered(cfg):
-            unknown = [r.word for r in read_phrase(text, cfg.pronunciations) if not r.arpabet]
-            if unknown:
-                return f"{', '.join(unknown)}: not in the dictionary (use setup --pronounce)"
-        return None
-
+    if is_english(cfg.language) or cfg.hard_negatives or not cfg.n_confusable:
+        return cfg
     added: list[str] = []
     while True:
         text = ui.ask(
-            "A phrase the model must not fire on (empty to finish)"
-            if not added
-            else "Another (empty to finish)",
-            validate=problem,
+            f'A phrase that sounds like "{cfg.wakeword}" but must not wake it '
+            + ("(Enter to skip)" if not added else "(Enter when done)"),
+            validate=lambda t: "it says the wake word" if says_phrase(t, cfg.wakeword) else None,
         )
         if not text or not text.strip():
             break
         added.append(text.strip())
     if not added:
-        return None
-    return with_changes(cfg, hard_negatives=[*cfg.hard_negatives, *added])
+        return cfg
+    cfg = with_changes(cfg, hard_negatives=added)
+    cfg.save(path)
+    ui.step(f"Saved {len(added)} to {escape(str(path))}")
+    return cfg
 
 
 # --------------------------------------------------------------------------------------- train
