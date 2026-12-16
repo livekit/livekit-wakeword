@@ -474,10 +474,11 @@ def prepare(config: WakeWordConfig, progress: Progress | None = None) -> None:
         try:
             prepare_source(name, cfg.cache_path)
         except Exception as e:  # network, Hugging Face, disk
+            kept = f" (the {i} finished downloads are kept)" if i else ""
             raise SetupError(
                 f"cannot download the {name!r} noise/room recordings from Hugging Face ({e}). "
                 "Check the network and disk space (a Hugging Face token, HF_TOKEN, helps with "
-                f"rate limits) and run setup again: the {i} finished downloads are kept"
+                f"rate limits), then run setup again{kept}"
             ) from None
     if missing and progress:
         progress("download", len(missing), len(missing))
