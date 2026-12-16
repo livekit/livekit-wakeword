@@ -146,7 +146,8 @@ class UI:
                 count = f" · {now['total']:,}" if now["total"] else ""
                 self._print(f"{BAR}  [green]✔[/] {escape(label(now['stage']))}{count} · {took}")
 
-        with self.console.status(" Getting ready", spinner="dots") as status:
+        ready = " Getting ready [dim](the first run downloads noise and rooms, about 4 GB)[/]"
+        with self.console.status(ready, spinner="dots") as status:
 
             def update(stage: str, done: int, total: int) -> None:
                 if stage != now["stage"]:  # stages run one after another

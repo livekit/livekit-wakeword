@@ -76,8 +76,17 @@ def _ui(console: Console | None = None, interactive: bool | None = None) -> UI:
         handlers=[RichHandler(console=ui.console, show_path=False, show_time=False)],
         force=True,
     )
-    for noisy in ("httpx", "httpx2", "huggingface_hub", "urllib3", "filelock", "livekit.agents"):
-        logging.getLogger(noisy).setLevel(logging.WARNING)
+    # other libraries' notices ("unauthenticated requests to the HF Hub") only with --verbose;
+    # Python warnings go through logging so they cannot tear the loading line either
+    logging.captureWarnings(True)
+    quiet = logging.INFO if _VERBOSE else logging.ERROR
+    for noisy in ("py.warnings", "httpx", "httpx2", "huggingface_hub", "urllib3", "filelock"):
+        logging.getLogger(noisy).setLevel(quiet)
+    logging.getLogger("livekit.agents").setLevel(logging.WARNING if _VERBOSE else logging.ERROR)
+    if not _VERBOSE:  # huggingface_hub sets its own level on import, and prints server notices
+        from huggingface_hub.utils import logging as hf_logging
+
+        hf_logging.set_verbosity_error()  # type: ignore[no-untyped-call]
     return ui
 
 
