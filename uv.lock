@@ -1804,6 +1804,7 @@ tflite = [
     { name = "pyarrow" },
     { name = "pydantic" },
     { name = "pyyaml" },
+    { name = "questionary" },
     { name = "rich" },
     { name = "safetensors" },
     { name = "setuptools" },
@@ -1826,6 +1827,7 @@ train = [
     { name = "pyarrow" },
     { name = "pydantic" },
     { name = "pyyaml" },
+    { name = "questionary" },
     { name = "rich" },
     { name = "safetensors" },
     { name = "setuptools" },
@@ -1851,7 +1853,7 @@ requires-dist = [
     { name = "huggingface-hub", marker = "extra == 'train'", specifier = ">=0.20" },
     { name = "librosa", marker = "extra == 'train'", specifier = ">=0.10" },
     { name = "livekit-wakeword", extras = ["train"], marker = "extra == 'tflite'" },
-    { name = "livekit-wakeword-bench", marker = "python_full_version >= '3.12' and extra == 'train'", specifier = ">=0.1.2" },
+    { name = "livekit-wakeword-bench", marker = "python_full_version >= '3.12' and extra == 'train'", specifier = ">=0.1.4" },
     { name = "numpy", specifier = ">=1.24" },
     { name = "onnx", marker = "extra == 'train'", specifier = ">=1.15" },
     { name = "onnx-graphsurgeon", marker = "extra == 'tflite'", specifier = ">=0.3.27" },
@@ -1864,6 +1866,7 @@ requires-dist = [
     { name = "pyaudio", marker = "extra == 'listener'", specifier = ">=0.2.14" },
     { name = "pydantic", marker = "extra == 'train'", specifier = ">=2.0" },
     { name = "pyyaml", marker = "extra == 'train'", specifier = ">=6.0" },
+    { name = "questionary", marker = "extra == 'train'", specifier = ">=2.0" },
     { name = "rich", marker = "extra == 'train'", specifier = ">=13.0" },
     { name = "safetensors", marker = "extra == 'train'", specifier = ">=0.4" },
     { name = "setuptools", marker = "extra == 'train'", specifier = ">=84.1.0,<85" },
@@ -1889,7 +1892,7 @@ dev = [
 
 [[package]]
 name = "livekit-wakeword-bench"
-version = "0.1.2"
+version = "0.1.4"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aiohttp" },
@@ -1910,9 +1913,9 @@ dependencies = [
     { name = "typer" },
     { name = "wordfreq" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/3b/af/980e89ba8dbfb3c9aa0838ebcc6745754a9e327f016bf24f8b16e720f087/livekit_wakeword_bench-0.1.2.tar.gz", hash = "sha256:472955f239ba2647b53fd46f63e40901aada26ed8a5ba57694c4a1db2e7b3f34", size = 81949, upload-time = "2026-12-01T08:01:14.957Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/77/14/2f97f8bc6ce875ea5fefb3ea01670bef7f43351fe65854bb6253634cc96e/livekit_wakeword_bench-0.1.4.tar.gz", hash = "sha256:a0a792db35fdf8c3a4de7f3d56575c607f9b15579fb8fa3acdbc8786f537097f", size = 87027, upload-time = "2026-12-16T15:21:26.024Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/05/c6/19f941c94d5124aee133b061ca9d94910a46a9c618965aa0e7a19c790b9a/livekit_wakeword_bench-0.1.2-py3-none-any.whl", hash = "sha256:230609c727f00ec80fb02a9fdeb53d183264f5a84debfa9aac58824df421773f", size = 94324, upload-time = "2026-12-01T08:01:13.57Z" },
+    { url = "https://files.pythonhosted.org/packages/a8/59/df0c140ebecd6d3006324fb824c7bdf8d34f39a17ab1bd5f77b7d299540c/livekit_wakeword_bench-0.1.4-py3-none-any.whl", hash = "sha256:b1f233d0eb2bd2bac45553806d1701f29fcb114d5101986dfc4884fb6fa25abb", size = 99910, upload-time = "2026-12-16T15:21:24.504Z" },
 ]
 
 [[package]]
@@ -3454,6 +3457,18 @@ wheels = [
 ]
 
 [[package]]
+name = "prompt-toolkit"
+version = "3.0.53"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "wcwidth" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/7d/ea/39b988c938f75cb75d7045b5c69f8bfed47ee2152c8837fb403de29d6fb8/prompt_toolkit-3.0.53.tar.gz", hash = "sha256:9ec8a0ad96d5c56148b3f914aa79c1564c3fde5d2e6b876e7bc327e353cf8fa6", size = 435492, upload-time = "2026-07-26T20:56:14.758Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/54/6f/84908cad2d6aa5144abcf7b42709fe4fdb459bc640ec7ac5786e7693dabc/prompt_toolkit-3.0.53-py3-none-any.whl", hash = "sha256:01c0891d7f9237d5e339f7d3e42cdae80b7534abb1c7c0e3352efba6231492f2", size = 392288, upload-time = "2026-07-26T20:56:12.512Z" },
+]
+
+[[package]]
 name = "pronouncing"
 version = "0.3.0"
 source = { registry = "https://pypi.org/simple" }
@@ -3986,6 +4001,18 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/da/92/1446574745d74df0c92e6aa4a7b0b3130706a4142b2d1a5869f2eaa423c6/pyyaml-6.0.3-cp314-cp314t-musllinux_1_2_x86_64.whl", hash = "sha256:16249ee61e95f858e83976573de0f5b2893b3677ba71c9dd36b9cf8be9ac6d65", size = 829923, upload-time = "2025-09-25T21:32:54.537Z" },
     { url = "https://files.pythonhosted.org/packages/f0/7a/1c7270340330e575b92f397352af856a8c06f230aa3e76f86b39d01b416a/pyyaml-6.0.3-cp314-cp314t-win_amd64.whl", hash = "sha256:4ad1906908f2f5ae4e5a8ddfce73c320c2a1429ec52eafd27138b7f1cbe341c9", size = 174062, upload-time = "2025-09-25T21:32:55.767Z" },
     { url = "https://files.pythonhosted.org/packages/f1/12/de94a39c2ef588c7e6455cfbe7343d3b2dc9d6b6b2f40c4c6565744c873d/pyyaml-6.0.3-cp314-cp314t-win_arm64.whl", hash = "sha256:ebc55a14a21cb14062aa4162f906cd962b28e2e9ea38f9b4391244cd8de4ae0b", size = 149341, upload-time = "2025-09-25T21:32:56.828Z" },
+]
+
+[[package]]
+name = "questionary"
+version = "2.1.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "prompt-toolkit" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/f6/45/eafb0bba0f9988f6a2520f9ca2df2c82ddfa8d67c95d6625452e97b204a5/questionary-2.1.1.tar.gz", hash = "sha256:3d7e980292bb0107abaa79c68dd3eee3c561b83a0f89ae482860b181c8bd412d", size = 25845, upload-time = "2025-08-28T19:00:20.851Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/3c/26/1062c7ec1b053db9e499b4d2d5bc231743201b74051c973dadeac80a8f43/questionary-2.1.1-py3-none-any.whl", hash = "sha256:a51af13f345f1cdea62347589fbb6df3b290306ab8930713bfae4d475a7d4a59", size = 36753, upload-time = "2025-08-28T19:00:19.56Z" },
 ]
 
 [[package]]
