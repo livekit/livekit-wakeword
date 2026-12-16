@@ -24,17 +24,42 @@ def run(models: Sequence[Path], threshold: float = 0.5) -> None:
     except (FileNotFoundError, ValueError) as e:
         sys.exit(f"livekit-wakeword: {e}")
 
+    try:  # rich comes with the train extra; the client alone prints plain lines
+        from rich.console import Console
+
+        console: Console | None = Console(highlight=False)
+    except ImportError:
+        console = None
+
     async def _run() -> None:
         async with WakeWordListener(model, threshold=threshold) as listener:
-            print(f"Listening for {', '.join(model.model_names)} (Ctrl+C to stop)", flush=True)
+            names = ", ".join(model.model_names)
+            if console:
+                console.print(f"[dim]┌[/]  Listening for [bold]{names}[/] [dim](Ctrl+C to stop)[/]")
+            else:
+                print(f"Listening for {names} (Ctrl+C to stop)", flush=True)
             while True:
                 d = await listener.wait_for_detection()
-                print(f"Detected {d.name} ({d.confidence:.2f})", flush=True)
+                if console:
+                    console.print(f"[dim]│[/]  {_line(d.name, d.confidence)}")
+                else:
+                    print(f"Detected {d.name} ({d.confidence:.2f})", flush=True)
 
     try:
         asyncio.run(_run())
     except KeyboardInterrupt:
         pass
+
+
+def _line(name: str, confidence: float) -> str:
+    """ "12:03:04  hey_livekit  ████████░░ 0.83"."""
+    import time
+
+    filled = round(10 * max(0.0, min(1.0, confidence)))
+    bar = "█" * filled + "[dim]" + "░" * (10 - filled) + "[/]"
+    return (
+        f"[dim]{time.strftime('%H:%M:%S')}[/]  [green]●[/] [bold]{name}[/]  {bar} {confidence:.2f}"
+    )
 
 
 def main(argv: Sequence[str]) -> None:

@@ -11,10 +11,12 @@ livekit-wakeword eval --wakeword "hey livekit"
 or, in Python:
 
 ```python
-from livekit.wakeword_train import WakeWordConfig, run_eval, run_setup, run_train
+from livekit.wakeword_train import WakeWordConfig, preview_speech, run_eval, run_setup, run_train
 
 if __name__ == "__main__":  # required: training starts worker processes (spawned on macOS)
     config = WakeWordConfig(wakeword="hey livekit")
+    for clip in preview_speech(config):  # listen before spending a whole dataset's credits
+        print(clip.path)
     run_setup(config, eval=True)
     model = run_train(config, type="standard")  # or "micro"
     print(run_eval(config, model)["score"])
@@ -30,8 +32,23 @@ if __name__ == "__main__":  # required: training starts worker processes (spawne
    TTS: the phrase in many voices, close-sounding confusables (your `hard_negatives`, plus
    automatic ones in English) and everyday sentences. It is
    cached under `~/.cache/livekit-wakeword/datasets/<name>` (or `data_dir`). Later runs reuse it
-   when its settings match; changing the clip counts, pronunciations or `hard_negatives`
-   regenerates the affected training sets. `--eval` also generates the held-out test set, which
+   when its settings match; changing the clip counts, pronunciations, `say` or `hard_negatives`
+   regenerates the affected training sets.
+
+   Before generating, `setup` makes about 8 clean samples of the phrase, said exactly as the
+   training speech will say it (two voices per TTS provider), shows how each word is pronounced
+   (marking readings guessed from parts of a word, such as live + kit) and asks how they sound.
+   Meanwhile the one-time downloads (noise and rooms, about 4 GB, and the encoders) run in the
+   background, so generation starts right away once you answer.
+   **Listen to them, especially for brand names**: TTS often gets them wrong, and a model trained
+   on a wrong pronunciation misses the real wake word without any error. If they sound wrong,
+   pick **Wrong, fix how it's said**: in English you choose the word and another reading, spell
+   it the way it sounds (`SAN-tuh`: one vowel sound per syllable, the stressed one in capitals) or type ARPAbet, which also leaves out plain-text voices since they cannot follow it; in other
+   languages you spell the phrase the way it should sound (`say`). Each fix is saved to the
+   config and makes new samples. For other languages, which get no automatic close-sounding
+   phrases, `setup` then asks for a few that must not wake the model (`hard_negatives`).
+   Without a terminal (scripts, CI, notebooks) `setup` writes the samples, prints where they are
+   and goes on; `--yes` skips them, `--preview` makes them and stops. `--eval` also generates the held-out test set, which
    includes the `hard_negatives`. If TTS requests still fail after retries, `setup` reports an
    error and removes the incomplete set; successfully generated clips remain cached for the
    next attempt. See [LiveKit usage and quota](#livekit-usage-and-quota).
@@ -61,6 +78,9 @@ from the same directory so they can find the settings saved by `setup`. Each com
 |---|---|---|
 | `setup` | `--language`, `-l` | Language of the phrase (ISO 639-1, such as `es` or `ja`); defaults to `en` for a new config. See [multilingual wake words](../../README.md#train-a-wake-word). |
 | `setup` | `--pronounce WORD=ARPABET` | Pronunciation of an English word outside the dictionary, such as `"zork=Z AO1 R K"`; repeat for several words. Saved in the config. |
+| `setup` | `--say TEXT` | Languages other than English: what the voices say instead of the phrase, spelt the way it sounds, such as `"hola laivkit"`; the phrase and model name stay. `""` clears it. Saved in the config. |
+| `setup` | `--yes`, `-y` | Generate without the samples and the question. |
+| `setup` | `--preview` | Only make the samples to listen to, then stop. |
 | `setup` | `--hard-negative PHRASE` | A close-sounding phrase the model must not fire on, such as `"hey rabbit"` or `"喂小机"`; repeat for several. Added to `hard_negatives` in the config. |
 | `setup` | `--plan` | TTS concurrency preset: `build` (5 requests), `ship` (20), or `scale` (50). Defaults to `build` for a new config. |
 | `setup` | `--concurrency` | Concurrent TTS requests; overrides the plan's preset. |
@@ -73,6 +93,7 @@ from the same directory so they can find the settings saved by `setup`. Each com
 | `eval` | `--model`, `-m` | Evaluate a specific model file instead of the path selected by `--type`. |
 | `eval` | `--media DIR` | Also measure false alarms on long-form media prepared with `lkwb media` (needs a Hugging Face login). |
 | `eval` | `--json` | Print the full evaluation summary as JSON. |
+| all | `--verbose`, `-v` | Before the command (`livekit-wakeword -v setup ...`): also print progress logs. |
 | `listen` | Model file paths | Listen for one or more standard ONNX models. |
 | `listen` | `--threshold` | Detection score threshold; defaults to `0.5`. |
 
@@ -134,6 +155,7 @@ same directory without additional flags.
 |---|---|---|
 | `language` | `en` | TTS voices; phrases can be in any language and script |
 | `pronunciations` | none | ARPAbet for English words outside the dictionary, e.g. `zork: Z AO1 R K` (`setup --pronounce`) |
+| `say` | none | languages other than English: what the voices say instead of the phrase, spelt the way it sounds (`setup --say`) |
 | `hard_negatives` | none | close-sounding phrases the model must not fire on, e.g. `[hey rabbit]` or `[喂小机, 嘿小七]` (`setup --hard-negative`); English adds automatic ones, other languages have only these. English words outside the dictionary need `pronunciations`. Run `setup` after changing them |
 | `plan` / `concurrency` | `build` / none | LiveKit plan sets concurrent TTS requests (build 5, ship 20, scale 50); `concurrency` overrides it |
 | `n_positive`, `n_confusable`, `n_sentence` | 500, 500, 150 | generated clips per category (`--clips` scales all three; `n_positive` doubles for phrases with no plain-text positives, e.g. brand names) |
@@ -179,7 +201,7 @@ TTS produced no speech for 'hey robot' (natural train set: 1650 clips failed, no
 
 or `150 of 1650 clips failed TTS ...` if some clips succeeded. The incomplete dataset is
 removed so `train` cannot use it. Successfully generated clips remain in the bench's TTS
-cache at `.cache/lkwb/`, relative to the directory where you ran `setup`.
+cache at `~/.cache/livekit-wakeword/lkwb/`, shared by every run wherever you start it.
 
 Check the TTS errors in the output to identify the cause:
 
@@ -193,7 +215,7 @@ Check the TTS errors in the output to identify the cause:
 - **Connection errors:** check your network, proxy and firewall settings.
 
 After addressing the error, rerun the same `setup` command from the same directory. Keep
-`.cache/lkwb/` so the retry can reuse successful clips and request only the missing speech.
+`~/.cache/livekit-wakeword/lkwb/` so the retry can reuse successful clips and request only the missing speech.
 
 ## Requirements
 

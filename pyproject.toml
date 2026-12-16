@@ -20,13 +20,14 @@ dependencies = [
 [project.optional-dependencies]
 listener = ["pyaudio>=0.2.14"]
 train = [  # livekit.wakeword_train and the CLI (Python 3.12+: dataset generation)
-    "livekit-wakeword-bench>=0.1.2; python_version >= '3.12'",  # LiveKit Inference TTS
+    "livekit-wakeword-bench>=0.1.4; python_version >= '3.12'",  # LiveKit Inference TTS
     "torch>=2.5",
     "torchaudio>=2.5",
     "pydantic>=2.0",
     "typer>=0.12",
     "pyyaml>=6.0",
     "rich>=13.0",
+    "questionary>=2.0",  # setup's menus
     "huggingface-hub>=0.20",
     "safetensors>=0.4",  # pretrained encoders
     "soundfile>=0.12",

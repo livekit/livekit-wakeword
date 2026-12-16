@@ -8,6 +8,17 @@ import pytest
 from typer.testing import CliRunner
 
 from livekit.wakeword_train.config import WakeWordConfig, default_config_path, load_config, slug
+from livekit.wakeword_train.pipeline import prepare as real_prepare  # not the conftest's stub
+
+
+@pytest.fixture(autouse=True)
+def no_samples(monkeypatch: pytest.MonkeyPatch) -> list[WakeWordConfig]:
+    """setup's samples cost TTS requests: none here, unless a test fakes bench's `preview`."""
+    made: list[WakeWordConfig] = []
+    monkeypatch.setattr(
+        "livekit.wakeword_train.pipeline.preview_speech", lambda cfg: made.append(cfg) or []
+    )
+    return made
 
 
 def test_only_the_wakeword_is_required(tmp_path: Path) -> None:
@@ -47,11 +58,11 @@ def test_cli_commands(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[tuple[str, object]] = []
     monkeypatch.setattr(
         "livekit.wakeword_train.pipeline.run_setup",
-        lambda cfg, eval=False: calls.append(("setup", cfg)) or [],
+        lambda cfg, eval=False, progress=None: calls.append(("setup", cfg)) or [],
     )
     monkeypatch.setattr(
         "livekit.wakeword_train.pipeline.run_train",
-        lambda cfg, type="standard": calls.append((type, cfg)) or Path("x.onnx"),
+        lambda cfg, type="standard", progress=None: calls.append((type, cfg)) or Path("x.onnx"),
     )
     monkeypatch.setattr("livekit.wakeword_train.pipeline.check_environment", lambda cfg: [])
     runner = CliRunner()
@@ -74,11 +85,12 @@ def test_cli_clips_and_out(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.chdir(tmp_path)
     calls: list[WakeWordConfig] = []
     monkeypatch.setattr(
-        "livekit.wakeword_train.pipeline.run_setup", lambda cfg, eval=False: calls.append(cfg) or []
+        "livekit.wakeword_train.pipeline.run_setup",
+        lambda cfg, eval=False, progress=None: calls.append(cfg) or [],
     )
     monkeypatch.setattr(
         "livekit.wakeword_train.pipeline.run_train",
-        lambda cfg, type="standard": calls.append(cfg) or Path("x.onnx"),
+        lambda cfg, type="standard", progress=None: calls.append(cfg) or Path("x.onnx"),
     )
     monkeypatch.setattr("livekit.wakeword_train.pipeline.check_environment", lambda cfg: [])
     runner = CliRunner()
@@ -102,7 +114,7 @@ def test_setup_regenerates_when_clip_counts_change(
 
     made: list[tuple[str, bool, int]] = []
 
-    def fake_generate(config, out, splits, overwrite=False, **knobs):  # type: ignore[no-untyped-def]
+    def fake_generate(config, out, kind, split, overwrite=False, progress=None, **knobs):  # type: ignore[no-untyped-def]
         made.append((out.name, overwrite, knobs["splits__train__n_positive"]))
         (out / "data").mkdir(parents=True, exist_ok=True)
         (out / "data" / "train-00000.parquet").touch()
@@ -115,6 +127,8 @@ def test_setup_regenerates_when_clip_counts_change(
             "wake_word": config.wakeword,
             "language": config.language,
             "pronunciations": dict(config.pronunciations),
+            "tts": {"phonemes": kind != "natural"},
+            "positive_texts": pipeline._positive_texts(config, kind != "natural"),
             "splits": {"train": split},
         }
         (out / "bench_config.yaml").write_text(yaml.safe_dump(bench))
@@ -136,12 +150,22 @@ def test_setup_regenerates_when_clip_counts_change(
     pipeline.run_setup(cfg.model_copy(update={"n_positive": 2000}))
     assert made[2:] == [("steered", True, 2000), ("natural", True, 2000)]
     assert not (cfg.runs_dir / "standard.pt").exists()  # the old teacher learned from other speech
-    # a changed pronunciation: the old clips say the phrase differently
+    # a changed pronunciation: the steered clips say the phrase differently, the plain-text
+    # ones do not use it
     bigger = cfg.model_copy(update={"n_positive": 2000})
     pipeline.run_setup(bigger)
     assert len(made) == 4
-    pipeline.run_setup(bigger.model_copy(update={"pronunciations": {"test": "T EH1 S T"}}))
-    assert [m[:2] for m in made[4:]] == [("steered", True), ("natural", True)]
+    same = bigger.model_copy(update={"pronunciations": {"test": "T EH1 S T"}})
+    pipeline.run_setup(same)  # the dictionary's own reading: the same clips
+    assert len(made) == 4
+    fixed = bigger.model_copy(update={"pronunciations": {"test": "T IY1 S T"}})
+    pipeline.run_setup(fixed)  # and plain-text voices, which cannot follow it, are left out
+    assert made[4:] == [("steered", True, 4000)]
+    assert pipeline.train_datasets(fixed) == [str(fixed.dataset_dir / "steered")]
+    pipeline.run_setup(fixed)
+    assert len(made) == 5
+    pipeline.run_setup(bigger)  # dropping it is a change too: back to the dictionary's reading
+    assert made[5:] == [("steered", True, 2000)]  # the plain-text set is still up to date
 
 
 def test_cli_overrides_are_validated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -149,7 +173,9 @@ def test_cli_overrides_are_validated(tmp_path: Path, monkeypatch: pytest.MonkeyP
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr("livekit.wakeword_train.pipeline.check_environment", lambda cfg: [])
-    monkeypatch.setattr("livekit.wakeword_train.pipeline.run_setup", lambda cfg, eval=False: [])
+    monkeypatch.setattr(
+        "livekit.wakeword_train.pipeline.run_setup", lambda cfg, eval=False, progress=None: []
+    )
     runner = CliRunner()
     r = runner.invoke(cli.app, ["setup", "-w", "hey robot", "--concurrency", "0"])
     assert r.exit_code == 1 and "concurrency" in r.output
@@ -211,7 +237,7 @@ def test_cli_pronounce_is_saved(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     from livekit.wakeword_train import cli, pipeline
 
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(pipeline, "run_setup", lambda cfg, eval=False: [])
+    monkeypatch.setattr(pipeline, "run_setup", lambda cfg, eval=False, progress=None: [])
     seen: list[list[str]] = []
     monkeypatch.setattr(
         pipeline, "check_environment", lambda cfg: seen.append(pipeline.phrase_problems(cfg)) or []
@@ -242,6 +268,7 @@ def test_phrase_pronunciations() -> None:
 
 def test_generate_knobs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import livekit_wakeword_bench
+    import yaml
 
     from livekit.wakeword_train import pipeline
 
@@ -250,10 +277,26 @@ def test_generate_knobs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.setattr(pipeline, "_check_speech", lambda *a: None)  # nothing is generated
     monkeypatch.setattr(pipeline, "_check_tts_access", lambda config: None)
     cfg = WakeWordConfig(wakeword="hey zork", pronunciations={"zork": "Z AO1 R K"})
-    pipeline._generate(cfg, tmp_path, ["train"])
+    pipeline._generate(cfg, tmp_path, "steered", "train")
     assert calls[-1]["pronunciations__zork"] == '"Z AO1 R K"' and "tts__phonemes" not in calls[-1]
-    pipeline._generate(WakeWordConfig(wakeword="xin chào", language="vi"), tmp_path, ["train"])
+    assert "positive_texts" not in calls[-1]  # bench's own forms of the phrase
+    vi = WakeWordConfig(wakeword="xin chào", language="vi")
+    pipeline._generate(vi, tmp_path, "natural", "train")
     assert calls[-1]["tts__phonemes"] is False and "pronunciations__xin" in calls[-1]
+    assert calls[-1]["language"] == '"vi"'  # JSON-quoted: bench reads knobs as YAML
+    from livekit_wakeword_bench.config import make_config
+
+    nb = WakeWordConfig(wakeword="hei laivkit", language="no")  # YAML would read no as False
+    kv = {k.replace("__", "."): v for k, v in pipeline._knobs(nb, "natural").items()}
+    assert make_config(nb.wakeword, None, "small", None, kv).language == "no"
+    # `say`: what plain-text voices say; phoneme-steered sets keep the phrase
+    said = vi.model_copy(update={"say": "sin chao"})
+    assert "Sin Chao" in yaml.safe_load(pipeline._knobs(said, "natural")["positive_texts"])
+    assert "positive_texts" not in pipeline._knobs(cfg, "steered")
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError, match="say is for languages other than English"):
+        WakeWordConfig(wakeword="hey robot", say="hey row bot")  # English: pronunciations
 
 
 def test_default_aug_follows_the_log_mel_floor() -> None:
@@ -316,13 +359,13 @@ def test_hard_negatives(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.setattr(livekit_wakeword_bench, "generate", lambda *a, **kw: calls.append(kw) or {})
     monkeypatch.setattr(pipeline, "_check_speech", lambda *a: None)  # nothing is generated
     monkeypatch.setattr(pipeline, "_check_tts_access", lambda config: None)
-    pipeline._generate(zh, tmp_path, ["train"])
+    pipeline._generate(zh, tmp_path, "natural", "train")
     assert yaml.safe_load(str(calls[-1]["hard_negatives"])) == ["喂小机", "嘿小七"]
-    pipeline._generate(WakeWordConfig(wakeword="hola", language="es"), tmp_path, ["train"])
+    pipeline._generate(WakeWordConfig(wakeword="hola", language="es"), tmp_path, "natural", "train")
     assert "hard_negatives" not in calls[-1]
-    pipeline._generate(en, tmp_path, ["train"])  # English: with its automatic confusables
+    pipeline._generate(en, tmp_path, "steered", "train")  # English: plus its own confusables
     assert yaml.safe_load(str(calls[-1]["hard_negatives"])) == ["hey rabbit", "hey zork"]
-    pipeline._generate(en, tmp_path, ["train"], hard_negatives=False)
+    pipeline._generate(en, tmp_path, "natural", "train", splits__train__n_adversarial=0)
     assert "hard_negatives" not in calls[-1]  # a set without confusables
 
     # a dataset made with other hard negatives is out of date
@@ -380,7 +423,9 @@ def test_setup_hard_negative_flag(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr("livekit.wakeword_train.pipeline.check_environment", lambda cfg: [])
-    monkeypatch.setattr("livekit.wakeword_train.pipeline.run_setup", lambda cfg, eval=False: [])
+    monkeypatch.setattr(
+        "livekit.wakeword_train.pipeline.run_setup", lambda cfg, eval=False, progress=None: []
+    )
     runner = CliRunner()
     args = ["setup", "-w", "嘿小机", "-l", "zh", "--hard-negative", "喂小机"]
     assert runner.invoke(cli.app, [*args, "--hard-negative", "嘿小七"]).exit_code == 0
@@ -484,4 +529,42 @@ def test_setup_stops_fast_when_tts_refuses(tmp_path: Path, monkeypatch: pytest.M
     monkeypatch.setattr(livekit_wakeword_bench, "generate", generate)
     zh = WakeWordConfig(wakeword="你好万事通", language="zh")
     with pytest.raises(pipeline.SetupError, match=r"refused a test request.*401.*LIVEKIT_API_KEY"):
-        pipeline._generate(zh, tmp_path, ["train"])
+        pipeline._generate(zh, tmp_path, "natural", "train")
+
+
+def test_prepare_builds_the_generation_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Words bench cannot pronounce get placeholders, as in generation, or the background
+    download would fail and leave the 3 GB to the foreground."""
+    from livekit_wakeword_bench.sources import SOURCES
+
+    fetched: list[tuple[str, Path]] = []
+    monkeypatch.setattr("livekit.wakeword_train.config.BENCH_CACHE", tmp_path)
+    monkeypatch.setattr("livekit.wakeword_train.encoders.encoder_dir", lambda tier: tmp_path)
+    monkeypatch.setattr(
+        "livekit_wakeword_bench.sources.prepare_source", lambda n, c: fetched.append((n, c))
+    )
+    real_prepare(WakeWordConfig(wakeword="hola laivkit", language="es"))
+    assert fetched == [(n, tmp_path) for n in SOURCES]
+
+
+def test_a_failed_download_is_a_setup_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Not a traceback: what failed, what to do, and that finished downloads are kept."""
+    from livekit_wakeword_bench.sources import SOURCES
+
+    from livekit.wakeword_train.pipeline import SetupError
+
+    def fail(name: str, cache: Path) -> None:
+        if name != next(iter(SOURCES)):  # the first download works, the next fails
+            raise OSError("connection reset")
+
+    monkeypatch.setattr("livekit.wakeword_train.config.BENCH_CACHE", tmp_path)
+    monkeypatch.setattr("livekit.wakeword_train.encoders.encoder_dir", lambda tier: tmp_path)
+    monkeypatch.setattr("livekit_wakeword_bench.sources.prepare_source", fail)
+    seen: list[tuple[str, int, int]] = []
+    with pytest.raises(SetupError, match="cannot download .*connection reset.*the 1 finished"):
+        real_prepare(WakeWordConfig(wakeword="hey zork"), lambda *now: seen.append(now))
+    assert seen == [("download", 0, len(SOURCES)), ("download", 1, len(SOURCES))]
