@@ -40,8 +40,8 @@ if __name__ == "__main__":  # required: training starts worker processes (spawne
    (marking readings guessed from parts of a word, such as live + kit) and asks how they sound.
    **Listen to them, especially for brand names**: TTS often gets them wrong, and a model trained
    on a wrong pronunciation misses the real wake word without any error. If they sound wrong,
-   pick **Wrong, fix how it's said**: in English you choose the word and another reading (or
-   type ARPAbet), which also leaves out plain-text voices since they cannot follow it; in other
+   pick **Wrong, fix how it's said**: in English you choose the word and another reading, spell
+   it the way it sounds (`SAN-uh`, with the stressed syllable in capitals) or type ARPAbet, which also leaves out plain-text voices since they cannot follow it; in other
    languages you spell the phrase the way it should sound (`say`). Each fix is saved to the
    config and makes new samples. For other languages, which get no automatic close-sounding
    phrases, `setup` then asks for a few that must not wake the model (`hard_negatives`).

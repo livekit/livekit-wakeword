@@ -362,8 +362,7 @@ def _fix_pronunciation(ui: UI, cfg: WakeWordConfig) -> WakeWordConfig | None:
     picked = ui.select(f'How should "{r.word}" sound?', choices, default=r.arpabet or "")
     if picked == "spell":
         spelt = ui.ask(
-            f'Spell "{r.word}" the way it sounds: "-" between syllables, the stressed one in '
-            "CAPS (e.g. SAN-uh, LYVE-kit)",
+            f'Spell "{r.word}" the way it sounds (e.g. SAN-uh; CAPS = stressed)',
             validate=lambda t: (
                 None if respell(t) else 'use letters, with "-" between syllables (e.g. SAN-uh)'
             ),
