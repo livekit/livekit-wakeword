@@ -9,13 +9,20 @@ import os
 import re
 import shutil
 import sys
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .config import ModelType, WakeWordConfig, is_english
 
+if TYPE_CHECKING:
+    from livekit_wakeword_bench import PreviewClip
+
 logger = logging.getLogger(__name__)
+# progress(stage, done, total): a set being generated or a model being trained; total 0 while
+# the stage has no count (calibration, export)
+Progress = Callable[[str, int, int], None]
 # share of training clips with overlapping talkers (party scenes); calibration keeps the plain mix
 STANDARD_P_PARTY = 0.3
 MICRO_P_PARTY = 0.6
@@ -139,43 +146,72 @@ def natural_positives_help(phrase: str, language: str = "en") -> bool:
     return bool(words) and all(pronouncing.phones_for_word(w) for w in words)
 
 
-def _generate(
-    config: WakeWordConfig,
-    out: Path,
-    splits: list[str],
-    overwrite: bool = False,
-    hard_negatives: bool = True,
-    **knobs: Any,
-) -> None:
-    """Generate `splits` into `out` with bench; `hard_negatives`: send the config's (sets without
-    confusables leave them out, so changing them does not regenerate those). Raises SetupError
-    when any TTS request failed (see `_check_speech`)."""
-    from livekit_wakeword_bench import generate
+def _positive_texts(config: WakeWordConfig, steered: bool) -> list[str]:
+    """What TTS is asked to say for the wake word: plain-text voices say `config.say` if set."""
+    from livekit_wakeword_bench.scaffold import positive_texts
 
+    texts: list[str] = positive_texts(config.wakeword if steered or not config.say else config.say)
+    return texts
+
+
+def _steered(config: WakeWordConfig, kind: str) -> bool:
+    """Whether the set `kind` (steered, natural, test) is made with phonemes."""
+    return phoneme_steered(config) and kind != "natural"
+
+
+def says_plain_text(config: WakeWordConfig) -> bool:
+    """Whether some training set is said as plain text (`say` applies to those)."""
+    return any(not _steered(config, k) for k in _wanted(config))
+
+
+def _knobs(config: WakeWordConfig, kind: str, confusables: bool = True) -> dict[str, Any]:
+    """Bench settings for the set `kind`: the preview and generation both use these, so the
+    preview says the phrase exactly as the set will. `confusables`: send the hard negatives
+    (sets without confusables leave them out, so changing them does not regenerate those)."""
+    steered = _steered(config, kind)
+    knobs: dict[str, Any] = {"language": config.language}
     if config.concurrency:
         knobs["tts__concurrency"] = config.concurrency
     for word, arpabet in config.pronunciations.items():  # JSON-quoted: bench parses knobs as YAML
         knobs[f"pronunciations__{word.lower()}"] = json.dumps(arpabet)
-    if hard_negatives and config.hard_negatives:
+    if confusables and config.hard_negatives:
         knobs["hard_negatives"] = json.dumps(config.hard_negatives, ensure_ascii=False)
-    if not phoneme_steered(config):
-        # plain-text TTS only; bench still wants an entry per word, unused without phonemes
+    if not steered:
         knobs["tts__phonemes"] = False
+        # bench still wants an entry per word, unused without phonemes
         for word in unknown_words(config):
             knobs.setdefault(f"pronunciations__{word}", json.dumps("AH0"))
+        knobs["positive_texts"] = json.dumps(_positive_texts(config, False), ensure_ascii=False)
+    return knobs
+
+
+def _generate(
+    config: WakeWordConfig,
+    out: Path,
+    kind: str,
+    split: str,
+    overwrite: bool = False,
+    progress: Progress | None = None,
+    **counts: int,
+) -> None:
+    """Generate `split` of the set `kind` into `out` with bench. Raises SetupError when any TTS
+    request failed (see `_check_speech`)."""
+    from livekit_wakeword_bench import generate
+
+    knobs = _knobs(config, kind, confusables=counts.get(f"splits__{split}__n_adversarial", 1) > 0)
     _check_tts_access(config)
     stats = generate(
         config.wakeword,
         out,
         size="small",
         plan=config.plan,
-        splits=splits,
-        language=config.language,
+        splits=[split],
         overwrite=overwrite,
+        progress=progress and (lambda stage, done, total: progress(f"{kind} {stage}", done, total)),
         **knobs,
+        **counts,
     )
-    for split in splits:
-        _check_speech(config, out, split, (stats or {}).get(split) or {})
+    _check_speech(config, out, split, (stats or {}).get(split) or {})
 
 
 _TTS_OK: set[str] = set()  # languages whose test request worked in this process
@@ -289,18 +325,29 @@ def _train_counts(d: Path) -> tuple[int, int, int] | None:
 
 def _config_change(d: Path, config: WakeWordConfig, confusables: bool = True) -> str | None:
     """What the dataset in `d` was generated for that the config no longer says: the phrase,
-    language, pronunciations (the old clips say the phrase differently) or hard negatives (sets
-    with `confusables` only); None when it matches. Datasets without a bench config match."""
+    language, how the phrase is pronounced (phoneme-steered sets) or what plain-text voices say
+    (`say`), or the hard negatives (sets with `confusables` only); None when it matches.
+    Datasets without a bench config match."""
+    from livekit_wakeword_bench.phonemes import arpabet_string
+
     bench = _bench_config(d)
     if bench is None:
         return None
-    made = {str(k).lower(): str(v) for k, v in (bench.get("pronunciations") or {}).items()}
     if str(bench.get("wake_word", config.wakeword)) != config.wakeword:
         return "wakeword changed"
     if str(bench.get("language", config.language)) != config.language:
         return "language changed"
-    if any(made.get(w.lower()) != a for w, a in config.pronunciations.items()):
-        return "pronunciations changed"
+    steered = bool((bench.get("tts") or {}).get("phonemes", True))
+    if steered:  # the readings the clips were made with, against the config's (guesses included)
+        phrases = " ".join([config.wakeword, *(config.hard_negatives if confusables else [])])
+        made = {str(k).lower(): str(v) for k, v in (bench.get("pronunciations") or {}).items()}
+        now = {k.lower(): v for k, v in config.pronunciations.items()}
+        if arpabet_string(phrases, made) != arpabet_string(phrases, now):
+            return "pronunciations changed"
+    elif (bench.get("positive_texts") or _positive_texts(config, False)) != _positive_texts(
+        config, False
+    ):
+        return "what the voices say changed"
     if confusables and sorted(bench.get("hard_negatives") or []) != sorted(config.hard_negatives):
         return "hard_negatives changed"
     return None
@@ -333,9 +380,67 @@ def train_datasets(config: WakeWordConfig) -> list[str]:
     return [str(d / k) for k in _wanted(config) if _done(d / k, "train")]
 
 
-def run_setup(config: WakeWordConfig, eval: bool = False) -> list[str]:
+def pending_sets(config: WakeWordConfig) -> dict[str, str]:
+    """The training sets `run_setup` would generate, each with why: missing, or what changed."""
+    d = config.dataset_dir
+    out = {}
+    for kind, counts in _wanted(config).items():
+        reason = _stale(d / kind, config, counts)
+        if reason is not None:
+            out[kind] = reason
+    return out
+
+
+def setup_warnings(config: WakeWordConfig) -> list[str]:
+    """What setup cannot do for this phrase that the user can help with."""
+    warnings = []
+    if not is_english(config.language) and config.n_confusable and not config.hard_negatives:
+        warnings.append(
+            "no close-sounding negatives: they are generated for English only, so give a few "
+            "phrases the model must not fire on (`--hard-negative`, or `hard_negatives:` in "
+            f"{config.name}.yaml)"
+        )
+    return warnings
+
+
+def pending_clips(config: WakeWordConfig) -> int:
+    """How many clips `run_setup` would generate."""
+    wanted = _wanted(config)
+    return sum(sum(wanted[k]) for k in pending_sets(config))
+
+
+def preview_dir(config: WakeWordConfig) -> Path:
+    return config.dataset_dir / "preview"
+
+
+def preview_speech(config: WakeWordConfig, n: int = 8) -> list[PreviewClip]:
+    """About `n` clean clips of the phrase, said as each training set will say it (two voices per
+    TTS provider), in `preview_dir(config)/<set>/`; earlier preview clips are replaced. A clip
+    whose request failed has no path."""
+    from livekit_wakeword_bench import preview
+
+    _check_tts_access(config)
+    kinds = list(_wanted(config))
+    clips = []
+    for kind in kinds:
+        try:
+            clips += preview(
+                config.wakeword,
+                preview_dir(config) / kind,
+                plan=config.plan,
+                n=max(1, n // len(kinds)),
+                **_knobs(config, kind, confusables=False),
+            )
+        except (ValueError, RuntimeError) as e:
+            raise SetupError(f"cannot make samples of {config.wakeword!r}: {e}") from None
+    return clips
+
+
+def run_setup(
+    config: WakeWordConfig, eval: bool = False, progress: Progress | None = None
+) -> list[str]:
     """Check the environment and generate the training speech (cached). With `eval`, also the
-    held-out test set `run_eval` scores on."""
+    held-out test set `run_eval` scores on. `progress(set, done, total)` follows generation."""
     problems = check_environment(config)
     if problems:
         raise SetupError("cannot set up:\n  - " + "\n  - ".join(problems))
@@ -346,43 +451,31 @@ def run_setup(config: WakeWordConfig, eval: bool = False) -> list[str]:
     except RuntimeError as e:
         raise SetupError(str(e)) from None
     d = config.dataset_dir
-    if not phoneme_steered(config):
-        logger.info("%r: generating with plain-text TTS only", config.wakeword)
-    if not is_english(config.language) and config.n_confusable and not config.hard_negatives:
-        logger.warning(
-            "no confusables for %r: they are generated for English only. Give close-sounding "
-            "phrases with `setup --hard-negative` or under `hard_negatives:` in %s.yaml so the "
-            "model learns to reject them",
-            config.wakeword,
-            config.name,
-        )
-    for kind, (n_pos, n_conf, n_sent) in _wanted(config).items():
+    wanted = _wanted(config)
+    for kind, reason in pending_sets(config).items():
+        n_pos, n_conf, n_sent = wanted[kind]
         out = d / kind
-        reason = _stale(out, config, (n_pos, n_conf, n_sent))
-        if reason is None:
-            continue
-        done = reason != "missing"
-        if done:  # the old checkpoint learned from other speech
+        if reason != "missing":  # the old checkpoint learned from other speech
             logger.info("%s: regenerating %s", reason, out)
             (config.runs_dir / "standard.pt").unlink(missing_ok=True)
         logger.info("generating %s training speech for %r", kind, config.wakeword)
         _generate(
             config,
             out,
-            ["train"],
-            overwrite=done,
-            hard_negatives=n_conf > 0,
-            **({"tts__phonemes": False} if kind == "natural" else {}),
+            kind,
+            "train",
+            overwrite=reason != "missing",
+            progress=progress,
             splits__train__n_positive=n_pos,
             splits__train__n_adversarial=n_conf,
             splits__train__n_speech=n_sent,
         )
     if eval:
-        test_dataset(config)
+        test_dataset(config, progress=progress)
     return train_datasets(config)
 
 
-def test_dataset(config: WakeWordConfig) -> Path:
+def test_dataset(config: WakeWordConfig, progress: Progress | None = None) -> Path:
     """The held-out test set (unseen voices, noise and rooms; cached)."""
     d = config.dataset_dir / "test"
     change = _config_change(d, config) if _done(d, "test") else None
@@ -394,35 +487,37 @@ def test_dataset(config: WakeWordConfig) -> Path:
         if problems:
             raise SetupError("cannot generate the test set:\n  - " + "\n  - ".join(problems))
         logger.info("generating the test set for %r", config.wakeword)
-        _generate(config, d, ["test"], overwrite=stale)
+        _generate(config, d, "test", "test", overwrite=stale, progress=progress)
     return d
 
 
 def run_train(
-    config: WakeWordConfig, type: ModelType = "standard", device: str | None = None
+    config: WakeWordConfig,
+    type: ModelType = "standard",
+    device: str | None = None,
+    progress: Progress | None = None,
 ) -> Path:
     """Train, calibrate and export; returns the model path. standard: `<name>.onnx`. micro:
     `<name>_micro.tflite` (needs the `tflite` extra, else `<name>_micro.onnx`), distilled from
-    the phrase's standard model, which is trained first if needed."""
+    the phrase's standard model, which is trained first if needed. `progress` gets the stages
+    "train standard", "train micro" (steps), "calibrate" and "export"."""
+    step = _stages(progress)
     import torch
 
     from .encoders import load_pretrained
     from .export import calibrate, export_streaming
     from .loop import TrainConfig, calibration_logit, default_aug, train
 
-    d = config.dataset_dir
-    for kind, counts in _wanted(config).items():  # train never generates speech: setup does
-        reason = _stale(d / kind, config, counts)
-        if reason == "missing":
-            raise SetupError(
-                f"no training speech for {config.wakeword!r}: run "
-                f'`livekit-wakeword setup --wakeword "{config.wakeword}"` first'
-            )
-        if reason:
-            raise SetupError(
-                f"training speech is out of date ({reason}): run "
-                f'`livekit-wakeword setup --wakeword "{config.wakeword}"` first'
-            )
+    reason = next(iter(pending_sets(config).values()), None)  # train never generates speech
+    if reason is not None:
+        problem = (
+            f"no training speech for {config.wakeword!r}"
+            if reason == "missing"
+            else f"training speech is out of date ({reason})"
+        )
+        raise SetupError(
+            f'{problem}: run `livekit-wakeword setup --wakeword "{config.wakeword}"` first'
+        )
     data = train_datasets(config)
     config.runs_dir.mkdir(parents=True, exist_ok=True)
     std_ckpt = config.runs_dir / "standard.pt"
@@ -430,12 +525,21 @@ def run_train(
         start = load_pretrained("standard").bake(config.wakeword)
         aug = default_aug(start)
         train_aug = replace(aug, p_party=STANDARD_P_PARTY)
-        det = train(start, data, TrainConfig(steps=config.steps, aug=train_aug), device=device)
+        step("train standard")
+        det = train(
+            start,
+            data,
+            TrainConfig(steps=config.steps, aug=train_aug),
+            device=device,
+            progress=progress and (lambda i, n: progress("train standard", i, n)),
+        )
         torch.save(det.state_dict(), std_ckpt)  # micro's teacher
+        step("calibrate")
         c = calibration_logit(det, target_fpph=config.target_fpph, device=device, aug=aug)
         logger.info(
             "calibration: score 0.5 = %.2f false alarms / hour (logit %.2f)", config.target_fpph, c
         )
+        step("export")
         out = config.model_path("standard")
         out.parent.mkdir(parents=True, exist_ok=True)
         meta = {"wake_word": config.wakeword, "language": config.language, "threshold": "0.5"}
@@ -444,11 +548,20 @@ def run_train(
         )
         if type == "standard":
             return path
-    return _train_micro(config, data, std_ckpt, device)
+    return _train_micro(config, data, std_ckpt, device, progress)
+
+
+def _stages(progress: Progress | None) -> Callable[[str], None]:
+    """Announce a stage without a count (shown as a spinner until its first count)."""
+    return (lambda stage: progress(stage, 0, 0)) if progress else (lambda stage: None)
 
 
 def _train_micro(
-    config: WakeWordConfig, data: list[str], std_ckpt: Path, device: str | None
+    config: WakeWordConfig,
+    data: list[str],
+    std_ckpt: Path,
+    device: str | None,
+    progress: Progress | None = None,
 ) -> Path:
     import torch
 
@@ -464,11 +577,22 @@ def _train_micro(
     # party scenes (overlapping talkers) in training only; calibration stays on the plain mix
     train_aug = replace(aug, p_party=MICRO_P_PARTY)
     cfg = TrainConfig(steps=config.micro_steps, ft_top_blocks=None, kd_weight=2.0, aug=train_aug)
-    mdet = train(start, data, cfg, device=device, teacher=teacher)
+    step = _stages(progress)
+    step("train micro")
+    mdet = train(
+        start,
+        data,
+        cfg,
+        device=device,
+        teacher=teacher,
+        progress=progress and (lambda i, n: progress("train micro", i, n)),
+    )
+    step("calibrate")
     c = calibration_logit(mdet, target_fpph=config.target_fpph, device=device, aug=aug)
     # micro scores are sharper; temperature 4 keeps useful thresholds clear of 1.0
     mdet = calibrate(mdet.cpu(), c, temperature=4.0)
     torch.save(mdet.state_dict(), config.runs_dir / "micro.pt")
+    step("export")
     out = config.model_path("micro")
     files = export_micro(mdet, out.parent, config.name, dataset=data)
     logger.info("micro model: %s", ", ".join(str(p) for p in files.values()))
@@ -488,6 +612,7 @@ def run_eval(
     model_path: str | Path | None = None,
     media: str | Path | None = None,
     workers: int = 4,
+    progress: Progress | None = None,
 ) -> dict[str, Any]:
     """The livekit-wakeword-bench summary on the phrase's test set: `score` (recall at 0.5 false
     alarms per hour), metrics at threshold 0.5 and, with `media` (`lkwb media`), false alarms per
@@ -503,7 +628,8 @@ def run_eval(
         spec = f"livekit:{path}"
     else:  # micro: the host reference runtime, same numerics as the device
         spec = f"livekit.wakeword_train.micro:MicroRuntime?path={path}"
-    res = benchmark(spec, test_dataset(config), workers=workers, media=media)
+    data = test_dataset(config, progress=progress)
+    res = benchmark(spec, data, workers=workers, media=media, progress=progress or True)
     res.save(config.runs_dir / f"eval_{path.stem}")
     summary: dict[str, Any] = res.summary()
     summary.pop("curve", None)

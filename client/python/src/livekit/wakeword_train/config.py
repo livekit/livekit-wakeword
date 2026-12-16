@@ -56,6 +56,11 @@ class WakeWordConfig(BaseModel):
         default_factory=dict,
         description='ARPAbet for words outside the CMU dictionary, e.g. {"zork": "Z AO1 R K"}',
     )
+    say: str | None = Field(
+        None,
+        description="What plain-text TTS voices say instead of the phrase, spelt the way it "
+        'sounds (e.g. "hola laivkit"); the phrase and model name stay',
+    )
     hard_negatives: list[str] = Field(
         default_factory=list,
         description="Close-sounding phrases the model must not fire on (English adds its own; "

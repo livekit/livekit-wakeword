@@ -12,6 +12,7 @@ import json
 import logging
 import math
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -153,10 +154,11 @@ def train(
     device: str | None = None,
     log_every: int = 500,
     teacher: nn.Module | None = None,
+    progress: Callable[[int, int], None] | None = None,
 ) -> Detector:
     """Train `det` on a bench dataset (dir or HF repo; several are merged) and return the EMA
     weights. With `teacher`, its scores on each augmented batch are soft targets (NaN: unscored);
-    confusable rows keep only their hard labels."""
+    confusable rows keep only their hard labels. `progress(step, steps)` after every step."""
     device = device or default_device()
     torch.manual_seed(cfg.seed)
     noise = GpuNoise(np.asarray(D.noise_pool()), device)
@@ -252,6 +254,8 @@ def train(
                 else:  # counters and the fixed log-mel settings
                     e.copy_(p)
         hist.append(loss.detach().item())
+        if progress:
+            progress(step + 1, cfg.steps)
         if (step + 1) % log_every == 0:
             logger.info(
                 "step %d/%d  loss %.4f  %.2fs/step",

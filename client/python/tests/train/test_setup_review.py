@@ -1,0 +1,186 @@
+"""setup's samples and menu: listen before the full run, fix what sounds wrong (no network)."""
+
+from __future__ import annotations
+
+import io
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+from rich.console import Console
+from typer.testing import CliRunner
+
+from livekit.wakeword_train import cli, pipeline
+from livekit.wakeword_train.config import WakeWordConfig, load_config
+from livekit.wakeword_train.ui import UI
+
+
+@pytest.fixture
+def setup_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, list[Any]]:
+    """setup without TTS: records the samples made and the configs generated with."""
+    from livekit_wakeword_bench import PreviewClip
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("livekit.wakeword_train.config.CACHE", tmp_path / "cache")
+    monkeypatch.setattr(pipeline, "check_environment", lambda cfg: [])
+    seen: dict[str, list[Any]] = {"samples": [], "setup": []}
+
+    def preview_speech(cfg: WakeWordConfig) -> list[PreviewClip]:
+        seen["samples"].append(cfg)
+        return [
+            PreviewClip(tmp_path / "01.wav", "cartesia/sonic-3", "Katie", cfg.wakeword),
+            PreviewClip(None, "xai/tts-1", "Rex", cfg.wakeword),  # failed
+        ]
+
+    monkeypatch.setattr(pipeline, "preview_speech", preview_speech)
+    monkeypatch.setattr(
+        pipeline,
+        "run_setup",
+        lambda cfg, eval=False, progress=None: seen["setup"].append(cfg) or [],
+    )
+    return seen
+
+
+def answers(monkeypatch: pytest.MonkeyPatch, *script: Any) -> Iterator[Any]:
+    """A person at the terminal giving `script` to the menus and text questions, in order."""
+    it = iter(script)
+    monkeypatch.setattr(
+        cli, "_ui", lambda *a, **k: UI(Console(file=io.StringIO(), width=120), interactive=True)
+    )
+    monkeypatch.setattr(UI, "select", lambda self, q, choices, default: next(it))
+    monkeypatch.setattr(UI, "ask", lambda self, q, default="", validate=None: next(it))
+    return it
+
+
+def test_without_a_terminal_setup_shows_samples_and_goes_on(
+    setup_env: dict[str, list[Any]],
+) -> None:
+    r = CliRunner().invoke(cli.app, ["setup", "-w", "hey livekit"])
+    assert r.exit_code == 0, r.output
+    assert len(setup_env["samples"]) == 1 and len(setup_env["setup"]) == 1  # never blocks
+    out = " ".join(r.output.split())
+    assert "1 samples ready" in out and "file://" in out and "1 failed: Rex" in out
+    assert "livekit" in out and "guessed: live + kit" in out  # the guess to check
+    assert "Datasets ready" in out
+
+
+def test_yes_skips_the_samples(setup_env: dict[str, list[Any]]) -> None:
+    r = CliRunner().invoke(cli.app, ["setup", "-w", "hey livekit", "--yes"])
+    assert r.exit_code == 0, r.output
+    assert setup_env["samples"] == [] and len(setup_env["setup"]) == 1
+
+
+def test_preview_only_generates_nothing(setup_env: dict[str, list[Any]]) -> None:
+    r = CliRunner().invoke(cli.app, ["setup", "-w", "hey livekit", "--preview"])
+    assert r.exit_code == 0, r.output
+    assert len(setup_env["samples"]) == 1 and setup_env["setup"] == []
+    assert "Samples ready" in r.output
+
+
+def test_no_samples_when_the_speech_is_up_to_date(
+    setup_env: dict[str, list[Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(pipeline, "pending_sets", lambda cfg: {})
+    r = CliRunner().invoke(cli.app, ["setup", "-w", "hey livekit"])
+    assert r.exit_code == 0, r.output
+    assert setup_env["samples"] == [] and len(setup_env["setup"]) == 1
+
+
+def test_fixing_a_pronunciation_makes_new_samples(
+    setup_env: dict[str, list[Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    answers(monkeypatch, ("word", "livekit"), "L IH1 V | K IH2 T", "go")
+    r = CliRunner().invoke(cli.app, ["setup", "-w", "hey livekit"])
+    assert r.exit_code == 0, r.output
+    saved = load_config("hey_livekit.yaml")
+    assert saved.pronunciations == {"livekit": "L IH1 V | K IH2 T"}  # saved as soon as chosen
+    first, second = setup_env["samples"]
+    assert first.pronunciations == {} and second.pronunciations == saved.pronunciations
+    assert setup_env["setup"] == [saved]  # generated with the fix
+
+
+def test_typed_arpabet(setup_env: dict[str, list[Any]], monkeypatch: pytest.MonkeyPatch) -> None:
+    answers(monkeypatch, ("word", "livekit"), "", "l ay1 v k ih0 t", "go")
+    assert CliRunner().invoke(cli.app, ["setup", "-w", "hey livekit"]).exit_code == 0
+    assert load_config("hey_livekit.yaml").pronunciations == {"livekit": "L AY1 V K IH0 T"}
+
+
+def test_cancel_generates_nothing(
+    setup_env: dict[str, list[Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    answers(monkeypatch, "cancel")
+    r = CliRunner().invoke(cli.app, ["setup", "-w", "hey livekit"])
+    assert r.exit_code == 0 and setup_env["setup"] == []
+
+
+def test_negatives_and_say(
+    setup_env: dict[str, list[Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    answers(
+        monkeypatch,
+        ("negatives", None),
+        "你好小勒",
+        "",
+        ("say", None),
+        "你好小悦",
+        "go",
+    )
+    r = CliRunner().invoke(cli.app, ["setup", "-w", "你好小乐", "-l", "zh"])
+    assert r.exit_code == 0, r.output
+    saved = load_config("你好小乐.yaml")
+    assert saved.hard_negatives == ["你好小勒"] and saved.say == "你好小悦"
+    # new negatives do not change how the phrase sounds; what the voices say does
+    assert [c.say for c in setup_env["samples"]] == [None, "你好小悦"]
+    assert setup_env["setup"] == [saved]
+
+
+def test_menu_offers_what_applies() -> None:
+    def labels(cfg: WakeWordConfig) -> list[str]:
+        return [label for label, _ in cli._actions(cfg, 1650)]
+
+    hey = labels(WakeWordConfig(wakeword="hey livekit"))
+    assert hey[0] == "Good, generate 1,650 clips" and 'Change how "livekit" is said' in hey
+    assert "Change what the voices say…" not in hey
+    live = labels(WakeWordConfig(wakeword="go live"))  # live / live music
+    assert 'Change how "live" is said' in live and 'Change how "go" is said' not in live
+    zh = labels(WakeWordConfig(wakeword="你好小乐", language="zh"))
+    assert "Change what the voices say…" in zh and not any("said" in x for x in zh)
+    assert "Add close-sounding negatives… (recommended)" in zh
+
+
+def test_samples_are_made_like_the_sets(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The samples use exactly the settings generation will (same knobs per set)."""
+    import livekit_wakeword_bench
+
+    calls: list[tuple[Path, dict[str, Any]]] = []
+    monkeypatch.setattr(pipeline, "_check_tts_access", lambda config: None)
+    monkeypatch.setattr(
+        livekit_wakeword_bench, "preview", lambda phrase, out, **kw: calls.append((out, kw)) or []
+    )
+    cfg = WakeWordConfig(wakeword="hey test", data_dir=tmp_path, say="hey tessed")
+    pipeline.preview_speech(cfg)
+    assert [out.name for out, _ in calls] == ["steered", "natural"]
+    for out, kw in calls:
+        n, plan = kw.pop("n"), kw.pop("plan")
+        assert n == 4 and plan == cfg.plan and out.parent == pipeline.preview_dir(cfg)
+        assert kw == pipeline._knobs(cfg, out.name, confusables=False)
+
+
+def test_progress_without_a_terminal_logs_lines() -> None:
+    out = io.StringIO()
+    ui = UI(Console(file=out, width=100), interactive=False)
+    with ui.progress(str.upper) as progress:
+        for i in range(101):
+            progress("steered tts", i, 100)
+        progress("calibrate", 0, 0)
+    lines = [x for x in out.getvalue().splitlines() if x.strip("│ ")]
+    assert lines == [
+        "│  STEERED TTS  0/100",
+        "│  STEERED TTS  25/100",
+        "│  STEERED TTS  50/100",
+        "│  STEERED TTS  75/100",
+        "│  STEERED TTS  100/100",
+        "│  CALIBRATE",
+    ]
+    assert ui.select("?", [("a", 1)], default=1) == 1 and ui.ask("?") is None  # never asks
