@@ -146,3 +146,74 @@ def test_stream_without_confusable_clips_still_batches(
     assert x.shape == (5, W)
     assert (pend[1:] == -1).all()
     assert (x[1:4] == 7).all()  # background speech, even with sentence clips
+
+
+def _debounced_rate(
+    lg: np.ndarray, t: np.ndarray, thr: float, hours: float, debounce_s: float
+) -> float:
+    events, last = 0, -np.inf
+    for i in np.flatnonzero(lg >= thr):
+        if t[i] - last >= debounce_s:
+            events += 1
+            last = float(t[i])
+    return events / hours
+
+
+def test_threshold_at_does_not_undershoot_round_up_logits() -> None:
+    from livekit.wakeword_train.loop import _threshold_at
+
+    # 2h at 0.5 fpph allows <=1 debounced event; 4.006 rounds up to 4.01 under np.round(..., 2).
+    lg = np.array([5.0, 4.006, 1.0], dtype=np.float32)
+    t = np.array([10.0, 20.0, 30.0])
+    thr = _threshold_at(lg, t, hours=2.0, target_fpph=0.5, debounce_s=2.0)
+    assert _debounced_rate(lg, t, thr, 2.0, 2.0) <= 0.5
+    assert float(lg[1]) < thr <= float(lg[1]) + 0.02
+
+    # Tight gap within 0.01: must stay in (4.007, 4.008] so the single allowed peak stays above thr.
+    lg_tight = np.array([4.008, 4.007, 4.006], dtype=np.float32)
+    thr_tight = _threshold_at(lg_tight, t, hours=2.0, target_fpph=0.5, debounce_s=2.0)
+    assert _debounced_rate(lg_tight, t, thr_tight, 2.0, 2.0) <= 0.5
+    assert float(lg_tight[1]) < thr_tight <= float(lg_tight[0])
+
+
+def test_threshold_at_boundary_and_large_gap() -> None:
+    from livekit.wakeword_train.loop import _threshold_at
+
+    # Even at max(lg), two debounced events exceed target_fpph -> must sit strictly above max(lg).
+    lg_all_high = np.array([4.006, 4.006], dtype=np.float32)
+    t_two = np.array([10.0, 20.0])
+    thr_high = _threshold_at(lg_all_high, t_two, hours=2.0, target_fpph=0.5, debounce_s=2.0)
+    assert thr_high > float(lg_all_high.max())
+    assert _debounced_rate(lg_all_high, t_two, thr_high, 2.0, 2.0) == 0.0
+
+    # Budget already satisfied at min(lg) due to debouncing -> returns min(lg).
+    lg_ok = np.array([-2.004, -1.006], dtype=np.float32)
+    t_close = np.array([0.0, 1.0])
+    thr_ok = _threshold_at(lg_ok, t_close, hours=2.0, target_fpph=0.5, debounce_s=2.0)
+    assert thr_ok == pytest.approx(float(lg_ok.min()))
+
+    # Large gap to an outlier peak: stay near the violating peak rather than jumping to it.
+    lg_gap = np.array([10.0, 2.006, 0.0], dtype=np.float32)
+    t_three = np.array([10.0, 20.0, 30.0])
+    thr_gap = _threshold_at(lg_gap, t_three, hours=2.0, target_fpph=0.5, debounce_s=2.0)
+    assert _debounced_rate(lg_gap, t_three, thr_gap, 2.0, 2.0) <= 0.5
+    assert float(lg_gap[1]) < thr_gap <= float(lg_gap[1]) + 0.02
+
+
+def test_threshold_at_random_float32_stream_meets_target() -> None:
+    from livekit.wakeword_train.loop import _threshold_at
+
+    rng = np.random.default_rng(42)
+    n = 10_000
+    t = np.arange(n, dtype=np.float64) * 0.08
+    hours = (n * 0.08) / 3600.0
+    # Dense background plus sparse spikes whose fractional parts round up under 2-decimal rounding.
+    lg = rng.normal(-3.0, 0.8, size=n).astype(np.float32)
+    spike_idx = np.arange(100, n, 250)
+    lg[spike_idx] = (
+        np.floor(rng.uniform(1.0, 6.0, size=len(spike_idx)) * 100) / 100 + 0.006
+    ).astype(np.float32)
+    for target_fpph in (0.5, 5.0, 20.0):
+        thr = _threshold_at(lg, t, hours=hours, target_fpph=target_fpph, debounce_s=2.0)
+        assert _debounced_rate(lg, t, thr, hours, 2.0) <= target_fpph
+        assert _debounced_rate(lg, t, thr - 0.02, hours, 2.0) > target_fpph
