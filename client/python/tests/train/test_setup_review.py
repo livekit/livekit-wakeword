@@ -106,6 +106,14 @@ def test_typed_arpabet(setup_env: dict[str, list[Any]], monkeypatch: pytest.Monk
     assert load_config("hey_livekit.yaml").pronunciations == {"livekit": "L AY1 V K IH0 T"}
 
 
+def test_spelt_the_way_it_sounds(
+    setup_env: dict[str, list[Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    answers(monkeypatch, "fix", "santa", "spell", "SAN-uh", "go")
+    assert CliRunner().invoke(cli.app, ["setup", "-w", "hey santa"]).exit_code == 0
+    assert load_config("hey_santa.yaml").pronunciations == {"santa": "S AE1 N AH0"}
+
+
 def test_cancel_generates_nothing(
     setup_env: dict[str, list[Any]], monkeypatch: pytest.MonkeyPatch
 ) -> None:

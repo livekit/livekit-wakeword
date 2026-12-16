@@ -339,8 +339,8 @@ def _show_samples(ui: UI, cfg: WakeWordConfig, clips: list[PreviewClip]) -> None
 
 
 def _fix_pronunciation(ui: UI, cfg: WakeWordConfig) -> WakeWordConfig | None:
-    """English: pick how a word sounds (another reading, or ARPAbet)."""
-    from livekit_wakeword_bench.phonemes import read_phrase, to_ipa, validate_arpabet
+    """English: pick how a word sounds (another reading, a respelling, or ARPAbet)."""
+    from livekit_wakeword_bench.phonemes import read_phrase, respell, to_ipa, validate_arpabet
 
     readings = read_phrase(cfg.wakeword, cfg.pronunciations)
     r = readings[0]
@@ -357,8 +357,20 @@ def _fix_pronunciation(ui: UI, cfg: WakeWordConfig) -> WakeWordConfig | None:
         choices.append((f"/{r.ipa}/  {r.arpabet}  (now)", r.arpabet))
     for alt in r.alternatives:
         choices.append((f"/{to_ipa(alt.replace('|', ' ').split())}/  {alt}", alt))
+    choices.append(("Spell it the way it sounds…", "spell"))
     choices.append(("Type it in ARPAbet…", ""))
     picked = ui.select(f'How should "{r.word}" sound?', choices, default=r.arpabet or "")
+    if picked == "spell":
+        spelt = ui.ask(
+            f'Spell "{r.word}" the way it sounds: "-" between syllables, the stressed one in '
+            "CAPS (e.g. SAN-uh, LYVE-kit)",
+            validate=lambda t: (
+                None if respell(t) else 'use letters, with "-" between syllables (e.g. SAN-uh)'
+            ),
+        )
+        if not spelt:
+            return None
+        picked = respell(spelt)
     if not picked:
         picked = ui.ask(
             f'ARPAbet for "{r.word}" (1 marks the stressed vowel, e.g. L AY1 V K IH2 T)',
