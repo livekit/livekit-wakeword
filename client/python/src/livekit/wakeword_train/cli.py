@@ -269,7 +269,7 @@ def _review(ui: UI, cfg: WakeWordConfig, path: Path, preview_only: bool) -> Wake
         choice = ui.select(
             "How do the samples sound?",
             [
-                (f"Right, generate {pending_clips(cfg):,} clips", "go"),
+                (f"Right, generate the full dataset ({pending_clips(cfg):,} clips)", "go"),
                 ("Wrong, fix how it's said", "fix"),
                 ("Cancel", "cancel"),
             ],
