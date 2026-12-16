@@ -59,6 +59,10 @@ class UI:
             self._print(f"{BAR}    {line}")
         self._print(BAR)
 
+    def note(self, text: str) -> None:
+        """A detail line (--verbose logs)."""
+        self._print(f"{BAR}  [dim]{escape(text)}[/]")
+
     def warn(self, text: str) -> None:
         self.step(f"[yellow]{escape(text[:1].upper() + text[1:])}[/]", mark="[yellow]▲[/]")
 

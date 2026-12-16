@@ -5,7 +5,9 @@ from __future__ import annotations
 import json
 import logging
 import os
+import shlex
 import threading
+import traceback
 from collections.abc import Callable
 from enum import StrEnum
 from pathlib import Path
@@ -13,7 +15,6 @@ from typing import TYPE_CHECKING, Any
 
 import typer
 from rich.console import Console
-from rich.logging import RichHandler
 from rich.markup import escape
 
 from .ui import UI
@@ -75,7 +76,7 @@ def _ui(console: Console | None = None, interactive: bool | None = None) -> UI:
     logging.basicConfig(
         level=logging.INFO if _VERBOSE else logging.WARNING,
         format="%(message)s",
-        handlers=[RichHandler(console=ui.console, show_path=False, show_time=False)],
+        handlers=[_ToUI(ui)],
         force=True,
     )
     for handler in logging.getLogger().handlers:  # background work must not tear a menu
@@ -92,6 +93,26 @@ def _ui(console: Console | None = None, interactive: bool | None = None) -> UI:
 
         hf_logging.set_verbosity_error()  # type: ignore[no-untyped-call]
     return ui
+
+
+class _ToUI(logging.Handler):
+    """Log records as UI lines: warnings as ▲ steps, the rest (--verbose) as dim lines."""
+
+    def __init__(self, ui: UI) -> None:
+        super().__init__()
+        self.ui = ui
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            text = record.getMessage()
+            if record.exc_info and _VERBOSE:
+                text += "\n" + "".join(traceback.format_exception(*record.exc_info))
+            if record.levelno >= logging.WARNING:
+                self.ui.warn(text)
+            else:
+                self.ui.note(text)
+        except Exception:
+            self.handleError(record)
 
 
 _BACKGROUND = "lkw-background"
@@ -134,6 +155,12 @@ def _config(
 
     if config_path is None and wakeword and default_config_path(wakeword).exists():
         config_path = default_config_path(wakeword)
+    import yaml
+
+    if config_path is not None and not Path(config_path).exists():
+        if not wakeword:
+            raise _fail(ui, f"no config at {config_path}")
+        config_path = None  # a new config: setup writes it there
     try:
         if config_path is not None:
             cfg = load_config(config_path)
@@ -148,6 +175,8 @@ def _config(
     except ValidationError as e:
         where = f" in {config_path}" if config_path is not None else ""
         raise _fail(ui, f"invalid settings{where}: {_problems(e)}") from None
+    except yaml.YAMLError as e:
+        raise _fail(ui, f"{config_path} is not valid YAML: {e}") from None
 
 
 def _problems(e: Any) -> str:
@@ -287,8 +316,17 @@ def setup(
             raise _fail(ui, str(e)) from None
         ui.done(
             "Datasets ready",
-            f'Next: [bold]livekit-wakeword train -w "{escape(cfg.wakeword)}"[/]',
+            f"Next: [bold]livekit-wakeword train {escape(_args(cfg, path))}[/]",
         )
+
+
+def _args(cfg: WakeWordConfig, path: Path) -> str:
+    """The arguments that name this config again: -w, or -c for a config file elsewhere."""
+    from .config import default_config_path
+
+    if Path(path).resolve() == Path(default_config_path(cfg.wakeword)).resolve():
+        return f"-w {shlex.quote(cfg.wakeword)}"
+    return f"-c {shlex.quote(str(path))}"
 
 
 def _review(ui: UI, cfg: WakeWordConfig, path: Path, preview_only: bool) -> WakeWordConfig:
@@ -305,12 +343,21 @@ def _review(ui: UI, cfg: WakeWordConfig, path: Path, preview_only: bool) -> Wake
             _show_samples(ui, cfg, clips)
             stale = False
         if preview_only:
-            ui.done("Samples ready", f"Generate when they sound right: setup -w {cfg.wakeword!r}")
+            ui.done(
+                "Samples ready",
+                "Generate when they sound right: "
+                f"[bold]livekit-wakeword setup {escape(_args(cfg, path))}[/]",
+            )
             raise typer.Exit()
         choice = ui.select(
             "How do the samples sound?",
             [
-                (f"Right, generate the full dataset ({pending_clips(cfg):,} clips)", "go"),
+                (
+                    f"Right, generate the full dataset ({pending:,} clips)"
+                    if (pending := pending_clips(cfg))
+                    else "Right, use the dataset already made",
+                    "go",
+                ),
                 ("Wrong, fix how it's said", "fix"),
                 ("Cancel", "cancel"),
             ],
@@ -335,7 +382,7 @@ def _review(ui: UI, cfg: WakeWordConfig, path: Path, preview_only: bool) -> Wake
 def _show_samples(ui: UI, cfg: WakeWordConfig, clips: list[PreviewClip]) -> None:
     from livekit_wakeword_bench.phonemes import read_phrase
 
-    from .pipeline import phoneme_steered, preview_dir, setup_warnings
+    from .pipeline import phoneme_steered, preview_dir
 
     if phoneme_steered(cfg):
         rows = []
@@ -369,9 +416,6 @@ def _show_samples(ui: UI, cfg: WakeWordConfig, clips: list[PreviewClip]) -> None
     if failed:
         lines.append(f"[yellow]{len(failed)} failed: {', '.join(c.voice for c in failed)}[/]")
     ui.step(f"{len(made)} samples ready, have a listen", *lines)
-    if not ui.interactive:  # at a terminal, setup asks for them instead
-        for warning in setup_warnings(cfg):
-            ui.warn(warning)
     if len(models) == 1:
         ui.warn(
             f"Only {models[0]} speaks {cfg.language!r}: the model hears little voice variety, so "
@@ -403,9 +447,12 @@ def _fix_pronunciation(ui: UI, cfg: WakeWordConfig) -> WakeWordConfig | None:
     picked = ui.select(f'How should "{r.word}" sound?', choices, default=r.arpabet or "")
     if picked == "spell":
         spelt = ui.ask(
-            f'Spell "{r.word}" the way it sounds (e.g. SAN-uh; CAPS = stressed)',
+            f'Spell "{r.word}" the way it sounds: one vowel sound per syllable, the stressed one '
+            "in CAPS, e.g. SAN-tuh (Enter to go back)",
             validate=lambda t: (
-                None if respell(t) else 'use letters, with "-" between syllables (e.g. SAN-uh)'
+                None
+                if not t.strip() or respell(t)
+                else 'one vowel sound per syllable, "-" between them, e.g. SAN-tuh'
             ),
         )
         if not spelt:
@@ -413,15 +460,17 @@ def _fix_pronunciation(ui: UI, cfg: WakeWordConfig) -> WakeWordConfig | None:
         picked = respell(spelt)
     if not picked:
         picked = ui.ask(
-            f'ARPAbet for "{r.word}" (1 marks the stressed vowel, e.g. L AY1 V K IH2 T)',
+            f'ARPAbet for "{r.word}" (1 marks the stressed vowel, e.g. L AY1 V K IH2 T; empty to '
+            "go back)",
             default=r.arpabet or "",
-            validate=lambda t: validate_arpabet(t.upper()),
+            validate=lambda t: validate_arpabet(t.upper()) if t.strip() else None,
         )
-        if not picked:
+        if not picked or not picked.strip():
             return None
     if picked == r.arpabet:
         return None
-    return with_changes(cfg, pronunciations={**cfg.pronunciations, r.word: picked.upper()})
+    others = {w: a for w, a in cfg.pronunciations.items() if w.lower() != r.word.lower()}
+    return with_changes(cfg, pronunciations={**others, r.word.lower(): picked.upper()})
 
 
 def _respell(ui: UI, cfg: WakeWordConfig) -> WakeWordConfig | None:

@@ -249,3 +249,51 @@ def test_failed_downloads_are_left_to_generation(
     monkeypatch.setattr(pipeline, "prepare", prepare)
     result = CliRunner().invoke(cli.app, ["setup", "-w", "hey santa", "--yes"])
     assert result.exit_code == 0 and "network down" not in result.output
+
+
+def test_spell_and_arpabet_prompts_go_back_when_empty(
+    setup_env: dict[str, list[Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    answers(monkeypatch, "fix", "santa", "spell", "", "fix", "santa", "", "", "go")
+    assert CliRunner().invoke(cli.app, ["setup", "-w", "hey santa"]).exit_code == 0
+    assert load_config("hey_santa.yaml").pronunciations == {}  # nothing changed
+    assert len(setup_env["samples"]) == 1
+
+
+def test_a_fix_replaces_a_word_whatever_its_case(
+    setup_env: dict[str, list[Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    Path("hey_santa.yaml").write_text(
+        "wakeword: hey santa\npronunciations:\n  Santa: S AE1 N T AH0\n"
+    )
+    answers(monkeypatch, "fix", "santa", "spell", "SAN-uh", "go")
+    assert CliRunner().invoke(cli.app, ["setup", "-w", "hey santa"]).exit_code == 0
+    assert load_config("hey_santa.yaml").pronunciations == {"santa": "S AE1 N AH0"}
+
+
+def test_hints_keep_the_config_file(
+    setup_env: dict[str, list[Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    args = ["setup", "-w", "hey santa", "-c", "mine.yaml", "--yes"]
+    result = CliRunner().invoke(cli.app, args)
+    assert result.exit_code == 0 and "train -c mine.yaml" in result.output
+    assert load_config("mine.yaml").wakeword == "hey santa"
+    missing = CliRunner().invoke(cli.app, ["train", "-c", "nope.yaml"])
+    assert missing.exit_code == 1 and "no config at nope.yaml" in missing.output
+    Path("bad.yaml").write_text("wakeword: [")
+    bad = CliRunner().invoke(cli.app, ["train", "-c", "bad.yaml"])
+    assert bad.exit_code == 1 and "not valid YAML" in bad.output
+
+
+def test_setup_warns_without_the_review(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """--yes and the Python API skip the samples, not the advice."""
+    monkeypatch.setattr("livekit.wakeword_train.config.CACHE", tmp_path)
+    monkeypatch.setattr(pipeline, "check_environment", lambda cfg: [])
+    monkeypatch.setattr("livekit.wakeword_train.encoders.encoder_dir", lambda tier: tmp_path)
+    monkeypatch.setattr(pipeline, "_generate", lambda *a, **k: None)
+    monkeypatch.setattr(pipeline, "train_datasets", lambda cfg: [])
+    cfg = WakeWordConfig(wakeword="hola santa", language="es", data_dir=tmp_path)
+    pipeline.run_setup(cfg)
+    assert "close-sounding" in caplog.text

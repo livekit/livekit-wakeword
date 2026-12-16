@@ -8,6 +8,7 @@ import pytest
 from typer.testing import CliRunner
 
 from livekit.wakeword_train.config import WakeWordConfig, default_config_path, load_config, slug
+from livekit.wakeword_train.pipeline import prepare as real_prepare  # not the conftest's stub
 
 
 @pytest.fixture(autouse=True)
@@ -282,7 +283,12 @@ def test_generate_knobs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
     vi = WakeWordConfig(wakeword="xin chào", language="vi")
     pipeline._generate(vi, tmp_path, "natural", "train")
     assert calls[-1]["tts__phonemes"] is False and "pronunciations__xin" in calls[-1]
-    assert calls[-1]["language"] == "vi"
+    assert calls[-1]["language"] == '"vi"'  # JSON-quoted: bench reads knobs as YAML
+    from livekit_wakeword_bench.config import make_config
+
+    nb = WakeWordConfig(wakeword="hei laivkit", language="no")  # YAML would read no as False
+    kv = {k.replace("__", "."): v for k, v in pipeline._knobs(nb, "natural").items()}
+    assert make_config(nb.wakeword, None, "small", None, kv).language == "no"
     # `say`: what plain-text voices say; phoneme-steered sets keep the phrase
     said = vi.model_copy(update={"say": "sin chao"})
     assert "Sin Chao" in yaml.safe_load(pipeline._knobs(said, "natural")["positive_texts"])
@@ -524,3 +530,15 @@ def test_setup_stops_fast_when_tts_refuses(tmp_path: Path, monkeypatch: pytest.M
     zh = WakeWordConfig(wakeword="你好万事通", language="zh")
     with pytest.raises(pipeline.SetupError, match=r"refused a test request.*401.*LIVEKIT_API_KEY"):
         pipeline._generate(zh, tmp_path, "natural", "train")
+
+
+def test_prepare_builds_the_generation_config(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Words bench cannot pronounce get placeholders, as in generation, or the background
+    download would fail and leave the 4 GB to the foreground."""
+    seen: list[object] = []
+    monkeypatch.setattr("livekit_wakeword_bench.sources.load_pools", lambda c, s: seen.append(c))
+    monkeypatch.setattr("livekit.wakeword_train.encoders.encoder_dir", lambda tier: None)
+    real_prepare(WakeWordConfig(wakeword="hola laivkit", language="es"))
+    from livekit.wakeword_train.config import BENCH_CACHE
+
+    assert seen == [BENCH_CACHE]

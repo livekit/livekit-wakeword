@@ -175,7 +175,10 @@ def _knobs(config: WakeWordConfig, kind: str, confusables: bool = True) -> dict[
     from .config import BENCH_CACHE
 
     steered = _steered(config, kind)
-    knobs: dict[str, Any] = {"language": config.language, "cache_dir": str(BENCH_CACHE)}
+    knobs: dict[str, Any] = {  # JSON-quoted: bench parses knobs as YAML ("no" would be False)
+        "language": json.dumps(config.language),
+        "cache_dir": json.dumps(str(BENCH_CACHE)),
+    }
     if config.concurrency:
         knobs["tts__concurrency"] = config.concurrency
     for word, arpabet in config.pronunciations.items():  # JSON-quoted: bench parses knobs as YAML
@@ -427,6 +430,10 @@ def preview_speech(config: WakeWordConfig, n: int = 8) -> list[PreviewClip]:
 
     _check_tts_access(config)
     kinds = list(_wanted(config))
+    if preview_dir(config).is_dir():  # a set no longer made (natural, after a pinned reading)
+        for old in preview_dir(config).iterdir():
+            if old.is_dir() and old.name not in kinds:
+                shutil.rmtree(old)
     clips = []
     for kind in kinds:
         try:
@@ -449,11 +456,12 @@ def prepare(config: WakeWordConfig) -> None:
     from livekit_wakeword_bench.config import make_config
     from livekit_wakeword_bench.sources import load_pools
 
-    from .config import BENCH_CACHE
     from .encoders import encoder_dir
 
     encoder_dir("standard")
-    cfg = make_config(config.wakeword, None, "small", config.plan, {"cache_dir": str(BENCH_CACHE)})
+    kind = next(iter(_wanted(config)))
+    knobs = {k.replace("__", "."): v for k, v in _knobs(config, kind).items()}
+    cfg = make_config(config.wakeword, None, "small", config.plan, knobs)  # as generation does
     load_pools(cfg.cache_path, cfg.sources or None)
 
 
@@ -473,7 +481,11 @@ def run_setup(
         raise SetupError(str(e)) from None
     d = config.dataset_dir
     wanted = _wanted(config)
-    for kind, reason in pending_sets(config).items():
+    pending = pending_sets(config)
+    if pending:
+        for warning in setup_warnings(config):
+            logger.warning(warning)
+    for kind, reason in pending.items():
         n_pos, n_conf, n_sent = wanted[kind]
         out = d / kind
         if reason != "missing":  # the old checkpoint learned from other speech
