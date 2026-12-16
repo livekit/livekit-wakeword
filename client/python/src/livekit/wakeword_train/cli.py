@@ -73,6 +73,7 @@ def _ui(console: Console | None = None, interactive: bool | None = None) -> UI:
     """The command's UI, with logs (warnings, or everything with --verbose) printed through its
     console so they do not tear progress bars."""
     ui = UI(console, interactive)
+    ui.verbose = _VERBOSE
     logging.basicConfig(
         level=logging.INFO if _VERBOSE else logging.WARNING,
         format="%(message)s",
@@ -199,6 +200,8 @@ _SETS = {"steered": "training speech", "natural": "plain-text speech", "test": "
 
 def _generation_label(stage: str) -> str:
     """ "steered tts" -> "Synthesizing training speech"."""
+    if stage == "download":
+        return "Downloading noise and rooms (first run only, about 3 GB)"
     kind, _, what = stage.partition(" ")
     verb = "Synthesizing" if what == "tts" else "Mixing"
     return f"{verb} {_SETS.get(kind, kind)}"
@@ -302,15 +305,19 @@ def setup(
             f"[dim]settings in {escape(str(path))}[/]",
         )
         # downloads while the samples are made and listened to
-        ready = None
+        ready, downloaded = None, dict[str, tuple[str, int, int]]()
         if not preview_only and (eval or pending_sets(cfg)):
-            ready = _in_background(prepare, cfg)
+            ready = _in_background(prepare, cfg, lambda *n: downloaded.update(now=n))
         try:
             if preview_only or (pending_sets(cfg) and not yes):
                 cfg = _review(ui, cfg, path, preview_only)
             with ui.progress(_generation_label) as progress:
-                if ready is not None:
-                    ready.join()
+                while ready is not None and ready.is_alive():  # the background download's count
+                    if "now" in downloaded:
+                        progress(*downloaded["now"])
+                    ready.join(0.2)
+                if "now" in downloaded:
+                    progress(*downloaded["now"])
                 run_setup(cfg, eval=eval, progress=progress)
         except SetupError as e:
             raise _fail(ui, str(e)) from None

@@ -532,13 +532,39 @@ def test_setup_stops_fast_when_tts_refuses(tmp_path: Path, monkeypatch: pytest.M
         pipeline._generate(zh, tmp_path, "natural", "train")
 
 
-def test_prepare_builds_the_generation_config(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_prepare_builds_the_generation_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Words bench cannot pronounce get placeholders, as in generation, or the background
-    download would fail and leave the 4 GB to the foreground."""
-    seen: list[object] = []
-    monkeypatch.setattr("livekit_wakeword_bench.sources.load_pools", lambda c, s: seen.append(c))
-    monkeypatch.setattr("livekit.wakeword_train.encoders.encoder_dir", lambda tier: None)
-    real_prepare(WakeWordConfig(wakeword="hola laivkit", language="es"))
-    from livekit.wakeword_train.config import BENCH_CACHE
+    download would fail and leave the 3 GB to the foreground."""
+    from livekit_wakeword_bench.sources import SOURCES
 
-    assert seen == [BENCH_CACHE]
+    fetched: list[tuple[str, Path]] = []
+    monkeypatch.setattr("livekit.wakeword_train.config.BENCH_CACHE", tmp_path)
+    monkeypatch.setattr("livekit.wakeword_train.encoders.encoder_dir", lambda tier: tmp_path)
+    monkeypatch.setattr(
+        "livekit_wakeword_bench.sources.prepare_source", lambda n, c: fetched.append((n, c))
+    )
+    real_prepare(WakeWordConfig(wakeword="hola laivkit", language="es"))
+    assert fetched == [(n, tmp_path) for n in SOURCES]
+
+
+def test_a_failed_download_is_a_setup_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Not a traceback: what failed, what to do, and that finished downloads are kept."""
+    from livekit_wakeword_bench.sources import SOURCES
+
+    from livekit.wakeword_train.pipeline import SetupError
+
+    def fail(name: str, cache: Path) -> None:
+        if name != next(iter(SOURCES)):  # the first download works, the next fails
+            raise OSError("connection reset")
+
+    monkeypatch.setattr("livekit.wakeword_train.config.BENCH_CACHE", tmp_path)
+    monkeypatch.setattr("livekit.wakeword_train.encoders.encoder_dir", lambda tier: tmp_path)
+    monkeypatch.setattr("livekit_wakeword_bench.sources.prepare_source", fail)
+    seen: list[tuple[str, int, int]] = []
+    with pytest.raises(SetupError, match="cannot download .*connection reset.*the 1 finished"):
+        real_prepare(WakeWordConfig(wakeword="hey zork"), lambda *now: seen.append(now))
+    assert seen == [("download", 0, len(SOURCES)), ("download", 1, len(SOURCES))]

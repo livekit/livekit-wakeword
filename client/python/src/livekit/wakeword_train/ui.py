@@ -36,13 +36,15 @@ class UI:
         if interactive is None:
             interactive = self.console.is_terminal and sys.stdin.isatty()
         self.interactive = interactive
+        self.verbose = False  # tracebacks of unexpected errors
 
     def _print(self, text: str = "") -> None:
         self.console.print(text, soft_wrap=True)  # links and the gutter stay whole
 
     @contextmanager
     def session(self, title: str) -> Iterator[None]:
-        """A command: its title, then Ctrl+C anywhere (a menu, a bar) stops it with exit 130."""
+        """A command: its title, then Ctrl+C anywhere (a menu, a bar) stops it with exit 130, and an
+        unexpected error ends it with one ✖ line and exit 1 (the traceback with --verbose)."""
         self._print(f"[dim]┌[/]  [bold]{escape(title)}[/]")
         self._print(BAR)
         try:
@@ -51,6 +53,20 @@ class UI:
             self._print()
             self.fail("Stopped")
             raise SystemExit(130) from None
+        except Exception as e:
+            import click
+            import typer
+
+            if isinstance(
+                e, (typer.Exit, click.exceptions.Exit, click.ClickException, click.Abort)
+            ):
+                raise  # typer's own exits and usage errors
+            if self.verbose:
+                self.console.print_exception()
+            self.fail(f"Unexpected error: {type(e).__name__}: {e}")
+            if not self.verbose:
+                self._print("   Run again with -v for the details, and please report it.")
+            raise SystemExit(1) from None
 
     def step(self, title: str, *lines: str, mark: str = "[green]◇[/]") -> None:
         """A finished step: its title and indented lines (rich markup)."""
@@ -150,7 +166,7 @@ class UI:
                 count = f" · {now['total']:,}" if now["total"] else ""
                 self._print(f"{BAR}  [green]✔[/] {escape(label(now['stage']))}{count} · {took}")
 
-        ready = " Getting ready [dim](the first run downloads noise and rooms, about 4 GB)[/]"
+        ready = " Getting ready"
         with self.console.status(ready, spinner="dots") as status:
 
             def update(stage: str, done: int, total: int) -> None:
@@ -159,6 +175,9 @@ class UI:
                     now.update(stage=stage, start=time.monotonic())
                 now["total"] = total
                 count = f"  {done:,}/{total:,}  {100 * done // total}%" if total else ""
+                if total and 0 < done < total:  # from the pace so far
+                    left = (time.monotonic() - now["start"]) * (total - done) / done
+                    count += f"  · about {_duration(left)} left"
                 status.update(f" {escape(label(stage))}[dim]{count}[/]")
 
             yield update

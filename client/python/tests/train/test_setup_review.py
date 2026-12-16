@@ -214,7 +214,7 @@ def test_downloads_start_before_the_samples_and_finish_before_generating(
     order: list[str] = []
     started, release = threading.Event(), threading.Event()
 
-    def prepare(cfg: Any) -> None:
+    def prepare(cfg: Any, progress: Any = None) -> None:
         started.set()
         release.wait(5)
         order.append("downloaded")
@@ -243,7 +243,7 @@ def test_failed_downloads_are_left_to_generation(
 ) -> None:
     from livekit.wakeword_train import pipeline
 
-    def prepare(cfg: Any) -> None:
+    def prepare(cfg: Any, progress: Any = None) -> None:
         raise OSError("network down")
 
     monkeypatch.setattr(pipeline, "prepare", prepare)
@@ -297,3 +297,15 @@ def test_setup_warns_without_the_review(
     cfg = WakeWordConfig(wakeword="hola santa", language="es", data_dir=tmp_path)
     pipeline.run_setup(cfg)
     assert "close-sounding" in caplog.text
+
+
+def test_an_unexpected_error_is_one_line_not_a_traceback(
+    setup_env: dict[str, list[Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(cfg: Any, eval: bool = False, progress: Any = None) -> None:
+        raise KeyError("boom")
+
+    monkeypatch.setattr(pipeline, "run_setup", broken)
+    result = CliRunner().invoke(cli.app, ["setup", "-w", "hey santa", "--yes"])
+    assert result.exit_code == 1 and "Unexpected error: KeyError: 'boom'" in result.output
+    assert "Traceback" not in result.output and "-v" in result.output

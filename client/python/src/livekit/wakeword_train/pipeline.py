@@ -449,20 +449,38 @@ def preview_speech(config: WakeWordConfig, n: int = 8) -> list[PreviewClip]:
     return clips
 
 
-def prepare(config: WakeWordConfig) -> None:
-    """The one-time downloads generation waits for: noise and rooms (about 4 GB) and the
-    pretrained encoders. `setup` runs this in the background while the samples are reviewed;
-    finish it before `run_setup` (the two must not download the same files at once)."""
+def prepare(config: WakeWordConfig, progress: Progress | None = None) -> None:
+    """The one-time downloads generation needs: the pretrained encoders, then the noise and room
+    recordings (about 3 GB from Hugging Face, `progress("download", sources done, sources)`).
+    `setup` starts this in the background while the samples are reviewed; `run_setup` runs it
+    again (a no-op once done), so its errors are reported there as SetupError."""
     from livekit_wakeword_bench.config import make_config
-    from livekit_wakeword_bench.sources import load_pools
+    from livekit_wakeword_bench.sources import SOURCES, prepare_source, source_dir
 
     from .encoders import encoder_dir
 
-    encoder_dir("standard")
+    try:
+        encoder_dir("standard")
+    except RuntimeError as e:
+        raise SetupError(str(e)) from None
     kind = next(iter(_wanted(config)))
     knobs = {k.replace("__", "."): v for k, v in _knobs(config, kind).items()}
     cfg = make_config(config.wakeword, None, "small", config.plan, knobs)  # as generation does
-    load_pools(cfg.cache_path, cfg.sources or None)
+    names = [n for n in SOURCES if not cfg.sources or n in cfg.sources]
+    missing = [n for n in names if not (source_dir(cfg.cache_path, n) / "manifest.jsonl").exists()]
+    for i, name in enumerate(missing):
+        if progress:
+            progress("download", i, len(missing))
+        try:
+            prepare_source(name, cfg.cache_path)
+        except Exception as e:  # network, Hugging Face, disk
+            raise SetupError(
+                f"cannot download the {name!r} noise/room recordings from Hugging Face ({e}). "
+                "Check the network and disk space (a Hugging Face token, HF_TOKEN, helps with "
+                f"rate limits) and run setup again: the {i} finished downloads are kept"
+            ) from None
+    if missing and progress:
+        progress("download", len(missing), len(missing))
 
 
 def run_setup(
@@ -473,12 +491,7 @@ def run_setup(
     problems = check_environment(config)
     if problems:
         raise SetupError("cannot set up:\n  - " + "\n  - ".join(problems))
-    from .encoders import encoder_dir
-
-    try:  # fetched now (once), so `train` never stops for it
-        logger.info("pretrained encoders: %s", encoder_dir("standard").parent)
-    except RuntimeError as e:
-        raise SetupError(str(e)) from None
+    prepare(config, progress)  # encoders now (once), so `train` never stops for them
     d = config.dataset_dir
     wanted = _wanted(config)
     pending = pending_sets(config)
