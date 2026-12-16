@@ -202,3 +202,50 @@ def test_ctrl_c_stops_everywhere(
         monkeypatch.setattr(pipeline, "run_setup", interrupt)
     r = CliRunner().invoke(cli.app, ["setup", "-w", "hey santa"])
     assert r.exit_code == 130 and setup_env["setup"] == []
+
+
+def test_downloads_start_before_the_samples_and_finish_before_generating(
+    setup_env: dict[str, list[Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import threading
+
+    from livekit.wakeword_train import pipeline
+
+    order: list[str] = []
+    started, release = threading.Event(), threading.Event()
+
+    def prepare(cfg: Any) -> None:
+        started.set()
+        release.wait(5)
+        order.append("downloaded")
+
+    def samples(cfg: Any, n: int = 8) -> list[Any]:
+        assert started.wait(5)  # already downloading while the samples are made
+        order.append("samples")
+        release.set()
+        return []
+
+    monkeypatch.setattr(pipeline, "prepare", prepare)
+    monkeypatch.setattr(pipeline, "preview_speech", samples)
+    run_setup = pipeline.run_setup
+    monkeypatch.setattr(
+        pipeline,
+        "run_setup",
+        lambda *a, **k: order.append("generate") or run_setup(*a, **k),
+    )
+    answers(monkeypatch, "go")
+    assert CliRunner().invoke(cli.app, ["setup", "-w", "hey santa"]).exit_code == 0
+    assert order == ["samples", "downloaded", "generate"]
+
+
+def test_failed_downloads_are_left_to_generation(
+    setup_env: dict[str, list[Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from livekit.wakeword_train import pipeline
+
+    def prepare(cfg: Any) -> None:
+        raise OSError("network down")
+
+    monkeypatch.setattr(pipeline, "prepare", prepare)
+    result = CliRunner().invoke(cli.app, ["setup", "-w", "hey santa", "--yes"])
+    assert result.exit_code == 0 and "network down" not in result.output

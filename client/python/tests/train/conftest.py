@@ -17,3 +17,11 @@ def sample_config(tmp_path: Path) -> WakeWordConfig:
         output_dir=tmp_path / "output",
         data_dir=tmp_path / "data",
     )
+
+
+@pytest.fixture(autouse=True)
+def no_downloads(monkeypatch: pytest.MonkeyPatch) -> list[WakeWordConfig]:
+    """setup's background downloads (noise, rooms, encoders: gigabytes): none in tests."""
+    calls: list[WakeWordConfig] = []
+    monkeypatch.setattr("livekit.wakeword_train.pipeline.prepare", calls.append)
+    return calls

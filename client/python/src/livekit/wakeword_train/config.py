@@ -12,6 +12,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 ModelType = Literal["standard", "micro"]
 PLANS = ("build", "ship", "scale")  # LiveKit Cloud plans: 5 / 20 / 50 concurrent TTS requests
 CACHE = Path.home() / ".cache" / "livekit-wakeword"
+# bench's TTS clips and noise/room sources: one copy for every run, wherever it is started
+BENCH_CACHE = CACHE / "lkwb"
 
 
 def slug(phrase: str) -> str:

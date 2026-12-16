@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import logging
 import os
+import threading
+from collections.abc import Callable
 from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -76,6 +78,8 @@ def _ui(console: Console | None = None, interactive: bool | None = None) -> UI:
         handlers=[RichHandler(console=ui.console, show_path=False, show_time=False)],
         force=True,
     )
+    for handler in logging.getLogger().handlers:  # background work must not tear a menu
+        handler.addFilter(lambda r: _VERBOSE or r.threadName != _BACKGROUND)
     # other libraries' notices ("unauthenticated requests to the HF Hub") only with --verbose;
     # Python warnings go through logging so they cannot tear the loading line either
     logging.captureWarnings(True)
@@ -88,6 +92,24 @@ def _ui(console: Console | None = None, interactive: bool | None = None) -> UI:
 
         hf_logging.set_verbosity_error()  # type: ignore[no-untyped-call]
     return ui
+
+
+_BACKGROUND = "lkw-background"
+
+
+def _in_background(fn: Callable[..., object], *args: object) -> threading.Thread:
+    """Start `fn(*args)` in a daemon thread whose logs stay hidden (unless --verbose). Its errors
+    are dropped: the foreground step that needs the work does it again and reports them."""
+
+    def run() -> None:
+        try:
+            fn(*args)
+        except Exception:
+            logging.getLogger(__name__).debug("background %s failed", fn.__name__, exc_info=True)
+
+    thread = threading.Thread(target=run, name=_BACKGROUND, daemon=True)
+    thread.start()
+    return thread
 
 
 def _fail(ui: UI, message: str) -> typer.Exit:
@@ -199,7 +221,7 @@ def setup(
     from pydantic import ValidationError
 
     from .config import WakeWordConfig, default_config_path
-    from .pipeline import SetupError, check_environment, pending_sets, run_setup
+    from .pipeline import SetupError, check_environment, pending_sets, prepare, run_setup
 
     ui = _ui()
     counts: dict[str, int] = {}
@@ -250,10 +272,16 @@ def setup(
             f"[bold]{escape(cfg.wakeword)}[/] · {escape(cfg.language)}",
             f"[dim]settings in {escape(str(path))}[/]",
         )
+        # downloads while the samples are made and listened to
+        ready = None
+        if not preview_only and (eval or pending_sets(cfg)):
+            ready = _in_background(prepare, cfg)
         try:
             if preview_only or (pending_sets(cfg) and not yes):
                 cfg = _review(ui, cfg, path, preview_only)
             with ui.progress(_generation_label) as progress:
+                if ready is not None:
+                    ready.join()
                 run_setup(cfg, eval=eval, progress=progress)
         except SetupError as e:
             raise _fail(ui, str(e)) from None

@@ -18,10 +18,12 @@ from typing import Any
 
 import numpy as np
 
+from .config import BENCH_CACHE
+from .config import CACHE as CACHE  # re-exported: loop.py and tests use data.CACHE
+
 logger = logging.getLogger(__name__)
 
 SR = 16000
-CACHE = Path.home() / ".cache" / "livekit-wakeword"
 
 _FLEURS = "en_us es_419 de_de fr_fr it_it pt_br ru_ru hi_in ja_jp ko_kr cmn_hans_cn vi_vn ar_eg"
 _CV = "en es de fr it pt ru hi ja ko vi ar tr nl"
@@ -143,11 +145,10 @@ def load_clipsets(dataset: str | Path | list[str]) -> dict[str, ClipSet]:
 def _bench_sources(names: list[str]) -> list[Path]:
     from livekit_wakeword_bench.sources import prepare_source, source_dir
 
-    cache = CACHE / "sources"
     files: list[Path] = []
-    for n in names:
-        items = prepare_source(n, cache)
-        files += [source_dir(cache, n) / it.name for it in items]
+    for n in names:  # the sources generation mixes in, so they download once
+        items = prepare_source(n, BENCH_CACHE)
+        files += [source_dir(BENCH_CACHE, n) / it.name for it in items]
     return files
 
 

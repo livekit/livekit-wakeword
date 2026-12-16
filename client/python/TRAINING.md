@@ -38,10 +38,12 @@ if __name__ == "__main__":  # required: training starts worker processes (spawne
    Before generating, `setup` makes about 8 clean samples of the phrase, said exactly as the
    training speech will say it (two voices per TTS provider), shows how each word is pronounced
    (marking readings guessed from parts of a word, such as live + kit) and asks how they sound.
+   Meanwhile the one-time downloads (noise and rooms, about 4 GB, and the encoders) run in the
+   background, so generation starts right away once you answer.
    **Listen to them, especially for brand names**: TTS often gets them wrong, and a model trained
    on a wrong pronunciation misses the real wake word without any error. If they sound wrong,
    pick **Wrong, fix how it's said**: in English you choose the word and another reading, spell
-   it the way it sounds (`SAN-uh`, with the stressed syllable in capitals) or type ARPAbet, which also leaves out plain-text voices since they cannot follow it; in other
+   it the way it sounds (`SAN-tuh`: one vowel sound per syllable, the stressed one in capitals) or type ARPAbet, which also leaves out plain-text voices since they cannot follow it; in other
    languages you spell the phrase the way it should sound (`say`). Each fix is saved to the
    config and makes new samples. For other languages, which get no automatic close-sounding
    phrases, `setup` then asks for a few that must not wake the model (`hard_negatives`).
@@ -199,7 +201,7 @@ TTS produced no speech for 'hey robot' (natural train set: 1650 clips failed, no
 
 or `150 of 1650 clips failed TTS ...` if some clips succeeded. The incomplete dataset is
 removed so `train` cannot use it. Successfully generated clips remain in the bench's TTS
-cache at `.cache/lkwb/`, relative to the directory where you ran `setup`.
+cache at `~/.cache/livekit-wakeword/lkwb/`, shared by every run wherever you start it.
 
 Check the TTS errors in the output to identify the cause:
 
@@ -213,7 +215,7 @@ Check the TTS errors in the output to identify the cause:
 - **Connection errors:** check your network, proxy and firewall settings.
 
 After addressing the error, rerun the same `setup` command from the same directory. Keep
-`.cache/lkwb/` so the retry can reuse successful clips and request only the missing speech.
+`~/.cache/livekit-wakeword/lkwb/` so the retry can reuse successful clips and request only the missing speech.
 
 ## Requirements
 

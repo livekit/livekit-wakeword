@@ -172,8 +172,10 @@ def _knobs(config: WakeWordConfig, kind: str, confusables: bool = True) -> dict[
     """Bench settings for the set `kind`: the preview and generation both use these, so the
     preview says the phrase exactly as the set will. `confusables`: send the hard negatives
     (sets without confusables leave them out, so changing them does not regenerate those)."""
+    from .config import BENCH_CACHE
+
     steered = _steered(config, kind)
-    knobs: dict[str, Any] = {"language": config.language}
+    knobs: dict[str, Any] = {"language": config.language, "cache_dir": str(BENCH_CACHE)}
     if config.concurrency:
         knobs["tts__concurrency"] = config.concurrency
     for word, arpabet in config.pronunciations.items():  # JSON-quoted: bench parses knobs as YAML
@@ -279,8 +281,8 @@ def _check_speech(config: WakeWordConfig, out: Path, split: str, stats: dict[str
     carries on, so a wrong or expired key, an exhausted quota or a dropped connection would
     otherwise leave no speech (train then asks for setup again, forever) or a set short of clips
     (train goes ahead on less speech). An incomplete set is removed so `train` cannot use it;
-    running setup again requests only the missing clips (the rest are cached in .cache/lkwb/
-    under the directory setup runs from)."""
+    running setup again requests only the missing clips (the rest are cached in
+    ~/.cache/livekit-wakeword/lkwb/)."""
     failed = int(stats.get("tts_failures", 0))
     rows = int(stats.get("rows", 0))
     fix = (
@@ -438,6 +440,21 @@ def preview_speech(config: WakeWordConfig, n: int = 8) -> list[PreviewClip]:
         except (ValueError, RuntimeError) as e:
             raise SetupError(f"cannot make samples of {config.wakeword!r}: {e}") from None
     return clips
+
+
+def prepare(config: WakeWordConfig) -> None:
+    """The one-time downloads generation waits for: noise and rooms (about 4 GB) and the
+    pretrained encoders. `setup` runs this in the background while the samples are reviewed;
+    finish it before `run_setup` (the two must not download the same files at once)."""
+    from livekit_wakeword_bench.config import make_config
+    from livekit_wakeword_bench.sources import load_pools
+
+    from .config import BENCH_CACHE
+    from .encoders import encoder_dir
+
+    encoder_dir("standard")
+    cfg = make_config(config.wakeword, None, "small", config.plan, {"cache_dir": str(BENCH_CACHE)})
+    load_pools(cfg.cache_path, cfg.sources or None)
 
 
 def run_setup(
