@@ -177,3 +177,20 @@ def test_progress_without_a_terminal_logs_lines() -> None:
         "│  CALIBRATE",
     ]
     assert ui.select("?", [("a", 1)], default=1) == 1 and ui.ask("?") is None  # never asks
+
+
+@pytest.mark.parametrize("where", ["menu", "generation"])
+def test_ctrl_c_stops_everywhere(
+    setup_env: dict[str, list[Any]], monkeypatch: pytest.MonkeyPatch, where: str
+) -> None:
+    def interrupt(*a: object, **k: object) -> None:
+        raise KeyboardInterrupt
+
+    answers(monkeypatch, "fix")  # then Ctrl+C at "Which word sounds wrong?"
+    if where == "menu":
+        monkeypatch.setattr(UI, "select", lambda self, q, c, default: interrupt() or "fix")
+    else:
+        monkeypatch.setattr(UI, "select", lambda self, q, c, default: "go")
+        monkeypatch.setattr(pipeline, "run_setup", interrupt)
+    r = CliRunner().invoke(cli.app, ["setup", "-w", "hey santa"])
+    assert r.exit_code == 130 and setup_env["setup"] == []

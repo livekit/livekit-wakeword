@@ -50,9 +50,17 @@ class UI:
     def _print(self, text: str = "") -> None:
         self.console.print(text, soft_wrap=True)  # links and the gutter stay whole
 
-    def intro(self, title: str) -> None:
+    @contextmanager
+    def session(self, title: str) -> Iterator[None]:
+        """A command: its title, then Ctrl+C anywhere (a menu, a bar) stops it with exit 130."""
         self._print(f"[dim]┌[/]  [bold]{escape(title)}[/]")
         self._print(BAR)
+        try:
+            yield
+        except KeyboardInterrupt:
+            self._print()
+            self.fail("Stopped")
+            raise SystemExit(130) from None
 
     def step(self, title: str, *lines: str, mark: str = "[green]◇[/]") -> None:
         """A finished step: its title and indented lines (rich markup)."""
@@ -72,16 +80,16 @@ class UI:
     def fail(self, text: str) -> None:
         self._print(f"[dim]└[/]  [red]■ {escape(text)}[/]")
 
-    def select(self, question: str, choices: Sequence[tuple[str, T]], default: T) -> T | None:
-        """A choice from `choices` (label, value); `default` when nobody can answer, None when
-        the user quits (Ctrl+C)."""
+    def select(self, question: str, choices: Sequence[tuple[str, T]], default: T) -> T:
+        """A choice from `choices` (label, value); `default` when nobody can answer. Ctrl+C
+        raises KeyboardInterrupt."""
         if not self.interactive:
             return default
         import questionary
 
         options = [questionary.Choice(label, value=value) for label, value in choices]
         picked = next((o for o in options if o.value == default), None)
-        answer: T | None = questionary.select(
+        answer: T = questionary.select(
             question,
             options,
             default=picked,
@@ -89,15 +97,15 @@ class UI:
             pointer="›",
             instruction=" ",
             style=_style(),
-        ).ask()
+        ).unsafe_ask()  # Ctrl+C raises instead of answering None
         self._print(BAR)
         return answer
 
     def ask(
         self, question: str, default: str = "", validate: Callable[[str], str | None] | None = None
     ) -> str | None:
-        """A line of text; `validate` returns an error message or None. None when the user quits
-        (Ctrl+C) or nobody can answer."""
+        """A line of text; `validate` returns an error message or None. None when nobody can
+        answer; Ctrl+C raises KeyboardInterrupt."""
         if not self.interactive:
             return None
         import questionary
@@ -105,9 +113,9 @@ class UI:
         def check(text: str) -> bool | str:
             return True if validate is None else (validate(text) or True)
 
-        answer: str | None = questionary.text(
+        answer: str = questionary.text(
             question, default=default, qmark="◆ ", validate=check, style=_style()
-        ).ask()
+        ).unsafe_ask()
         self._print(BAR)
         return answer
 

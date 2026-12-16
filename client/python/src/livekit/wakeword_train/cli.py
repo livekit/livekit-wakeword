@@ -220,34 +220,34 @@ def setup(
             cfg = with_changes(cfg, hard_negatives=[*cfg.hard_negatives, *hard_negative])
     except ValidationError as e:
         raise _fail(ui, _problems(e)) from None
-    ui.intro("livekit-wakeword setup")
-    problems = check_environment(cfg)  # before writing anything
-    if problems:
-        raise _fail(ui, "cannot set up:\n  - " + "\n  - ".join(problems))
-    path = Path(config_path or default_config_path(cfg.wakeword))
-    changed = words or hard_negative or say is not None
-    if (
-        not path.exists()
-        or changed
-        or any(v is not None for v in (language, plan, concurrency, clips))
-    ):
-        cfg.save(path)
-    ui.step(
-        "Wake word",
-        f"[bold]{escape(cfg.wakeword)}[/] · {escape(cfg.language)}",
-        f"[dim]settings in {escape(str(path))}[/]",
-    )
-    try:
-        if preview_only or (pending_sets(cfg) and not yes):
-            cfg = _review(ui, cfg, path, preview_only)
-        with ui.progress(_generation_label) as progress:
-            run_setup(cfg, eval=eval, progress=progress)
-    except SetupError as e:
-        raise _fail(ui, str(e)) from None
-    ui.done(
-        "Datasets ready",
-        f'Next: [bold]livekit-wakeword train -w "{escape(cfg.wakeword)}"[/]',
-    )
+    with ui.session("livekit-wakeword setup"):
+        problems = check_environment(cfg)  # before writing anything
+        if problems:
+            raise _fail(ui, "cannot set up:\n  - " + "\n  - ".join(problems))
+        path = Path(config_path or default_config_path(cfg.wakeword))
+        changed = words or hard_negative or say is not None
+        if (
+            not path.exists()
+            or changed
+            or any(v is not None for v in (language, plan, concurrency, clips))
+        ):
+            cfg.save(path)
+        ui.step(
+            "Wake word",
+            f"[bold]{escape(cfg.wakeword)}[/] · {escape(cfg.language)}",
+            f"[dim]settings in {escape(str(path))}[/]",
+        )
+        try:
+            if preview_only or (pending_sets(cfg) and not yes):
+                cfg = _review(ui, cfg, path, preview_only)
+            with ui.progress(_generation_label) as progress:
+                run_setup(cfg, eval=eval, progress=progress)
+        except SetupError as e:
+            raise _fail(ui, str(e)) from None
+        ui.done(
+            "Datasets ready",
+            f'Next: [bold]livekit-wakeword train -w "{escape(cfg.wakeword)}"[/]',
+        )
 
 
 def _review(ui: UI, cfg: WakeWordConfig, path: Path, preview_only: bool) -> WakeWordConfig:
@@ -277,7 +277,7 @@ def _review(ui: UI, cfg: WakeWordConfig, path: Path, preview_only: bool) -> Wake
         )
         if choice == "go":
             return _ask_lookalikes(ui, cfg, path)
-        if choice != "fix":  # cancel, or Ctrl+C
+        if choice == "cancel":
             ui.done(
                 "Nothing generated",
                 f"Your settings are in {escape(str(path))}; run setup again when ready.",
@@ -351,8 +351,6 @@ def _fix_pronunciation(ui: UI, cfg: WakeWordConfig) -> WakeWordConfig | None:
             [(f"{x.word}  /{x.ipa or '?'}/", x.word) for x in readings],
             default=unsure.word,
         )
-        if word is None:
-            return None
         r = next(x for x in readings if x.word == word)
     choices: list[tuple[str, str]] = []
     if r.arpabet:
@@ -361,8 +359,6 @@ def _fix_pronunciation(ui: UI, cfg: WakeWordConfig) -> WakeWordConfig | None:
         choices.append((f"/{to_ipa(alt.replace('|', ' ').split())}/  {alt}", alt))
     choices.append(("Type it in ARPAbet…", ""))
     picked = ui.select(f'How should "{r.word}" sound?', choices, default=r.arpabet or "")
-    if picked is None:
-        return None
     if not picked:
         picked = ui.ask(
             f'ARPAbet for "{r.word}" (1 marks the stressed vowel, e.g. L AY1 V K IH2 T)',
@@ -442,18 +438,18 @@ def train(
     ui = _ui()
     key = "steps" if type == Kind.standard else "micro_steps"
     cfg = _config(ui, wakeword, config_path, **{key: steps, "output_dir": out})
-    ui.intro(f"livekit-wakeword train · {type.value}")
-    try:
-        with ui.progress(lambda s: _TRAIN_STAGES.get(s, s)) as progress:
-            path = run_train(cfg, type=type.value, progress=progress)
-    except SetupError as e:
-        raise _fail(ui, str(e)) from None
-    hint = (
-        [f"Try it: [bold]livekit-wakeword listen {escape(str(path))}[/]"]
-        if type == Kind.standard
-        else []
-    )
-    ui.done(f"Model ready: {escape(str(path))}", *hint)
+    with ui.session(f"livekit-wakeword train · {type.value}"):
+        try:
+            with ui.progress(lambda s: _TRAIN_STAGES.get(s, s)) as progress:
+                path = run_train(cfg, type=type.value, progress=progress)
+        except SetupError as e:
+            raise _fail(ui, str(e)) from None
+        hint = (
+            [f"Try it: [bold]livekit-wakeword listen {escape(str(path))}[/]"]
+            if type == Kind.standard
+            else []
+        )
+        ui.done(f"Model ready: {escape(str(path))}", *hint)
 
 
 # ---------------------------------------------------------------------------------------- eval
@@ -486,35 +482,34 @@ def eval_cmd(
     path = model or cfg.model_path(type.value)
     if model is None and not path.exists() and path.with_suffix(".onnx").exists():
         path = path.with_suffix(".onnx")  # micro without the tflite extra: <name>_micro.onnx
-    if not as_json:
-        ui.intro(f"livekit-wakeword eval · {path.name}")
+    with ui.session(f"livekit-wakeword eval · {path.name}"):  # to stderr with --json
 
-    def label(stage: str) -> str:
-        return _EVAL_STAGES.get(stage) or _generation_label(stage)
+        def label(stage: str) -> str:
+            return _EVAL_STAGES.get(stage) or _generation_label(stage)
 
-    try:
-        with ui.progress(label) as progress:
-            s = run_eval(cfg, path, media=media, progress=progress)
-    except SetupError as e:
-        raise _fail(ui, str(e)) from None
-    if as_json:
-        print(json.dumps(s, indent=2))
-        return
-    a = s["at_threshold"]
-    lines = [
-        f"score  [bold]{s['score']:.3f}[/]  [dim]recall at 0.5 false alarms / h[/]",
-        f"at threshold {a['threshold']:.2f}: recall {a['recall']:.3f}, "
-        f"{a['fpph']:.2f} false alarms / h, confusables accepted "
-        f"{a['adversarial_false_accept_rate']:.1%}",
-    ]
-    if s.get("media"):
-        m = s["media"]
-        lines.append(
-            f"media ({m['hours']} h of TV, music, podcasts): "
-            f"{m['at_threshold']:.2f} false alarms / h"
-        )
-    ui.step(f"{s['n_positive']:,} wake words, {s['fpph_hours']} h of negatives", *lines)
-    ui.done("Done", f"[dim]details: {escape(str(cfg.runs_dir / f'eval_{path.stem}'))}[/]")
+        try:
+            with ui.progress(label) as progress:
+                s = run_eval(cfg, path, media=media, progress=progress)
+        except SetupError as e:
+            raise _fail(ui, str(e)) from None
+        if as_json:
+            print(json.dumps(s, indent=2))
+            return
+        a = s["at_threshold"]
+        lines = [
+            f"score  [bold]{s['score']:.3f}[/]  [dim]recall at 0.5 false alarms / h[/]",
+            f"at threshold {a['threshold']:.2f}: recall {a['recall']:.3f}, "
+            f"{a['fpph']:.2f} false alarms / h, confusables accepted "
+            f"{a['adversarial_false_accept_rate']:.1%}",
+        ]
+        if s.get("media"):
+            m = s["media"]
+            lines.append(
+                f"media ({m['hours']} h of TV, music, podcasts): "
+                f"{m['at_threshold']:.2f} false alarms / h"
+            )
+        ui.step(f"{s['n_positive']:,} wake words, {s['fpph_hours']} h of negatives", *lines)
+        ui.done("Done", f"[dim]details: {escape(str(cfg.runs_dir / f'eval_{path.stem}'))}[/]")
 
 
 @app.command()
