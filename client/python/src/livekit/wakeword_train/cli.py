@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -60,6 +61,9 @@ def main(
     """Type a wake word, get a streaming model."""
     global _VERBOSE
     _VERBOSE = verbose
+    if not verbose:  # other libraries' bars (downloads, tqdm) would draw over the UI's
+        os.environ.setdefault("TQDM_DISABLE", "1")
+        os.environ.setdefault("HF_HUB_DISABLE_PROGRESS_BARS", "1")
 
 
 def _ui(console: Console | None = None, interactive: bool | None = None) -> UI:

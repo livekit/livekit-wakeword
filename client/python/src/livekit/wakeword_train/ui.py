@@ -15,23 +15,13 @@ would ask returns its default, so scripts, CI and notebooks never block.
 from __future__ import annotations
 
 import sys
+import time
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
-from typing import TYPE_CHECKING, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from rich.console import Console
 from rich.markup import escape
-from rich.progress import (
-    BarColumn,
-    Progress,
-    ProgressColumn,
-    SpinnerColumn,
-    Task,
-    TaskID,
-    TextColumn,
-    TimeRemainingColumn,
-)
-from rich.text import Text
 
 if TYPE_CHECKING:
     import questionary
@@ -133,8 +123,9 @@ class UI:
     def progress(
         self, label: Callable[[str], str] = str
     ) -> Iterator[Callable[[str, int, int], None]]:
-        """A callback `(stage, done, total)` that draws one bar per stage (`label(stage)` names
-        it; total 0 is a spinner). Without a terminal: a line per stage and every quarter."""
+        """A callback `(stage, done, total)` (`label(stage)` names the stage; total 0: no count
+        yet): one loading line with a spinner, and a ✔ line as each stage finishes. Without a
+        terminal: a line per stage and every quarter."""
         if not self.console.is_terminal:
             last: dict[str, int] = {}
 
@@ -147,39 +138,33 @@ class UI:
 
             yield log
             return
-        bars = Progress(
-            TextColumn(BAR),
-            SpinnerColumn(finished_text="[green]✔[/]"),
-            TextColumn("{task.description}"),
-            BarColumn(bar_width=28),
-            _Count(),
-            TimeRemainingColumn(compact=True, elapsed_when_finished=True),
-            console=self.console,
-        )
-        tasks: dict[str, TaskID] = {}
+        now: dict[str, Any] = {"stage": None}
 
-        def update(stage: str, done: int, total: int) -> None:
-            if stage not in tasks:
-                for other in tasks.values():  # stages run one after another
-                    t = bars.tasks[other]
-                    bars.update(other, total=t.total or 1, completed=t.total or 1)
-                tasks[stage] = bars.add_task(escape(label(stage)), total=None)
-            bars.update(tasks[stage], total=total or None, completed=done)
+        def finish() -> None:
+            if now["stage"] is not None:
+                took = _duration(time.monotonic() - now["start"])
+                count = f" · {now['total']:,}" if now["total"] else ""
+                self._print(f"{BAR}  [green]✔[/] {escape(label(now['stage']))}{count} · {took}")
 
-        with bars:
+        with self.console.status(" Getting ready", spinner="dots") as status:
+
+            def update(stage: str, done: int, total: int) -> None:
+                if stage != now["stage"]:  # stages run one after another
+                    finish()
+                    now.update(stage=stage, start=time.monotonic())
+                now["total"] = total
+                count = f"  {done:,}/{total:,}  {100 * done // total}%" if total else ""
+                status.update(f" {escape(label(stage))}[dim]{count}[/]")
+
             yield update
-            for t in bars.tasks:
-                bars.update(t.id, total=t.total or 1, completed=t.total or 1)
+        finish()
         self._print(BAR)
 
 
-class _Count(ProgressColumn):
-    """ "1,150/1,650", or nothing while the stage has no count."""
-
-    def render(self, task: Task) -> Text:
-        if not task.total:
-            return Text("")
-        return Text(f"{int(task.completed):,}/{int(task.total):,}", style="progress.download")
+def _duration(seconds: float) -> str:
+    """ "42 s", "3 min 05 s"."""
+    s = round(seconds)
+    return f"{s} s" if s < 60 else f"{s // 60} min {s % 60:02d} s"
 
 
 def _style() -> questionary.Style:
