@@ -359,29 +359,18 @@ def calibration_logit(
     return thr
 
 
-def _debounced_events(lg: np.ndarray, t: np.ndarray, thr: float, debounce_s: float) -> int:
-    events, last = 0, -np.inf
-    for i in np.flatnonzero(lg >= thr):
-        if t[i] - last >= debounce_s:
-            events += 1
-            last = float(t[i])
-    return events
-
-
 def _threshold_at(
     lg: np.ndarray, t: np.ndarray, hours: float, target_fpph: float, debounce_s: float
 ) -> float:
     """Lowest logit threshold whose debounced trigger rate stays within `target_fpph`."""
-    vals = np.unique(lg)
-    if _debounced_events(lg, t, float(vals[0]), debounce_s) / hours <= target_fpph:
-        return float(vals[0])
-    if _debounced_events(lg, t, float(vals[-1]), debounce_s) / hours > target_fpph:
-        return float(vals[-1]) + 0.01
-    lo, hi = 0, len(vals) - 1
-    while hi - lo > 1:
-        mid = (lo + hi) // 2
-        if _debounced_events(lg, t, float(vals[mid]), debounce_s) / hours > target_fpph:
-            lo = mid
-        else:
-            hi = mid
-    return min(float(vals[hi]), float(vals[lo]) + 0.01)
+    prev = float(lg.max()) + 0.01
+    for thr in np.unique(lg)[::-1]:
+        idx = np.flatnonzero(lg >= thr)
+        events, last = 0, -1e9
+        for i in idx:
+            if t[i] - last >= debounce_s:
+                events, last = events + 1, t[i]
+        if events / hours > target_fpph:
+            return min(prev, float(thr) + 0.01)
+        prev = float(thr)
+    return float(lg.min())
