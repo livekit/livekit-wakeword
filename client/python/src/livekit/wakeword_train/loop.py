@@ -363,12 +363,14 @@ def _threshold_at(
     lg: np.ndarray, t: np.ndarray, hours: float, target_fpph: float, debounce_s: float
 ) -> float:
     """Lowest logit threshold whose debounced trigger rate stays within `target_fpph`."""
-    for thr in np.sort(np.unique(np.round(lg, 2)))[::-1]:
+    prev = float(lg.max()) + 0.01
+    for thr in np.unique(lg)[::-1]:
         idx = np.flatnonzero(lg >= thr)
         events, last = 0, -1e9
         for i in idx:
             if t[i] - last >= debounce_s:
                 events, last = events + 1, t[i]
         if events / hours > target_fpph:
-            return float(thr) + 0.01
+            return min(prev, float(thr) + 0.01)
+        prev = float(thr)
     return float(lg.min())

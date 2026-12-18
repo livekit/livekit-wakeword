@@ -146,3 +146,13 @@ def test_stream_without_confusable_clips_still_batches(
     assert x.shape == (5, W)
     assert (pend[1:] == -1).all()
     assert (x[1:4] == 7).all()  # background speech, even with sentence clips
+
+
+def test_threshold_at_does_not_undershoot_round_up_logits() -> None:
+    from livekit.wakeword_train.loop import _threshold_at
+
+    # 2 h at 0.5 fpph allows one debounced event; 4.006 would round up to 4.01 above itself.
+    lg = np.array([5.0, 4.006, 1.0], dtype=np.float32)
+    t = np.array([10.0, 20.0, 30.0])
+    thr = _threshold_at(lg, t, hours=2.0, target_fpph=0.5, debounce_s=2.0)
+    assert float(lg[1]) < thr <= float(lg[0])
