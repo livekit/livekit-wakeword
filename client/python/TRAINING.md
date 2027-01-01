@@ -35,9 +35,10 @@ if __name__ == "__main__":  # required: training starts worker processes (spawne
    when its settings match; changing the clip counts, pronunciations, `say` or `hard_negatives`
    regenerates the affected training sets.
 
-   Before generating, `setup` makes about 8 clean samples of the phrase, said exactly as the
-   training speech will say it (two voices per TTS provider), shows how each word is pronounced
-   (marking readings guessed from parts of a word, such as live + kit) and asks how they sound.
+   Before generating, `setup` makes up to 8 clean samples using the same settings as training.
+   Each training set uses up to two preview voices per provider (Cartesia and Rime) that speak
+   the phrase's language. `setup` shows how each word is pronounced, marks readings guessed
+   from parts of a word (such as live + kit) and asks how the samples sound.
    Meanwhile the one-time downloads (noise and rooms, about 4 GB, and the encoders) run in the
    background, so generation starts right away once you answer.
    **Listen to them, especially for brand names**: TTS often gets them wrong, and a model trained
@@ -153,7 +154,7 @@ same directory without additional flags.
 
 | field | default | |
 |---|---|---|
-| `language` | `en` | TTS voices; phrases can be in any language and script |
+| `language` | `en` | Selects voices that speak the language. At least one Cartesia or Rime voice must support it. |
 | `pronunciations` | none | ARPAbet for English words outside the dictionary, e.g. `zork: Z AO1 R K` (`setup --pronounce`) |
 | `say` | none | languages other than English: what the voices say instead of the phrase, spelt the way it sounds (`setup --say`) |
 | `hard_negatives` | none | close-sounding phrases the model must not fire on, e.g. `[hey rabbit]` or `[喂小机, 嘿小七]` (`setup --hard-negative`); English adds automatic ones, other languages have only these. English words outside the dictionary need `pronunciations`. Run `setup` after changing them |

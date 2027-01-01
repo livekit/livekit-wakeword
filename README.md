@@ -194,9 +194,10 @@ livekit-wakeword setup --wakeword "hey robot" --clips 4     # 4x the default tra
 livekit-wakeword train --wakeword "hey robot" --out models  # writes models/hey_robot.onnx
 ```
 
-**Multilingual wake words.** A phrase can be in any language and script. Pass its language with
-`--language` (`-l`, an ISO 639-1 code such as `es`, `de`, `vi` or `ja`) so the speech is generated
-by voices that speak it; `train` and `eval` read it from the saved config:
+**Multilingual wake words.** Pass the phrase's language with `--language` (`-l`, an ISO 639-1
+code such as `es`, `de`, `vi` or `ja`). `setup` selects Cartesia and Rime voices that speak it
+and reports an error if neither provider supports it. `train` and `eval` read the language from
+the saved config.
 
 ```bash
 livekit-wakeword setup --wakeword "hola asistente" --language es --eval
@@ -222,8 +223,7 @@ The model file is named after the phrase; set `model_name` in the config (for ex
 In English, words outside the dictionary (names, brands, made-up words) need a pronunciation in
 [ARPAbet](http://www.speech.cs.cmu.edu/cgi-bin/cmudict), so every voice says them the same way;
 `setup` names any word it is missing. Words made of dictionary words, such as "livekit", work
-without one. Phrases in other languages need none: their speech is generated from the text, by
-every TTS model that speaks the language.
+without one. For other languages, the voices read the text directly.
 
 ```bash
 livekit-wakeword setup --wakeword "hey zork" --pronounce "zork=Z AO1 R K"
@@ -234,38 +234,29 @@ evaluation.
 
 ## Cost
 
-LiveKit WakeWord uses [LiveKit Inference](https://docs.livekit.io/agents/models/tts/) to generate
-thousands of realistic voice samples from many voices and TTS providers. That variety is one of the
-ways the models work in the real world. It means training a model has a small cost, which LiveKit's
-free credits cover for you: **training a model is free.**
-
-With the default settings, `setup` generates 1,650 training clips across four providers. For
-"hey livekit":
+With the default settings, `setup` generates 1,650 training clips for "hey livekit" through
+[LiveKit Inference](https://docs.livekit.io/agents/models/tts/). The estimated cost fits within
+the free Build plan's $2.50 in inference credits.
 
 | Provider | Price per 1M characters | Clips | Cost |
 |---|---|---|---|
-| Cartesia `sonic-3` | $50 | 433 | $0.86 |
-| Rime `mistv3` | $30 | 402 | $0.31 |
-| Inworld `inworld-tts-2` | $25 | 395 | $0.26 |
-| xAI `tts-1` | $15 | 420 | $0.17 |
-| **Total** | | **1,650** | **$1.60** |
+| Cartesia `sonic-3` | $50 | 805 | $1.59 |
+| Rime `mistv3` | $30 | 845 | $0.67 |
+| **Total** | | **1,650** | **$2.26** |
 
-Prices are LiveKit Inference's [Build plan rates](https://livekit.io/pricing). TTS is priced per character
-of text sent to TTS, so the cost depends on the phrase: other English phrases cost about the same,
-and languages written with fewer characters cost less (你好万事通 cost $0.68). The free Build plan
-includes $2.50 of inference credits, which covers it.
+These estimates use the [Build plan rates](https://livekit.com/pricing/inference) and count
+all characters in the planned TTS requests before caching. Actual costs depend on the phrase,
+language and available voices.
 
-`--eval` also generates a held-out test set (another 1,150 clips, about $1.15) for `eval` to score
-the model on. It has no effect on the model, so leave it out to stay within the free credits; `eval`
-generates the test set itself if you run it later.
+`--eval` adds a held-out test set of 1,150 clips, about $1.64 more for "hey livekit". You can
+skip it to save credits. Running `eval` later generates the test set if needed.
 
 ```bash
-livekit-wakeword setup --wakeword "hey robot"         # training speech only: about $1.60
-livekit-wakeword setup --wakeword "hey robot" --eval  # plus the test set: about $2.75
+livekit-wakeword setup --wakeword "hey livekit"         # training speech only, about $2.26
+livekit-wakeword setup --wakeword "hey livekit" --eval  # including the test set, about $3.90
 ```
 
-Generated speech is cached in `.cache/lkwb/`, so rerunning `setup` in the same folder costs
-nothing extra.
+Generated speech is cached in `~/.cache/livekit-wakeword/lkwb/` and reused across runs.
 
 ## Repository layout
 

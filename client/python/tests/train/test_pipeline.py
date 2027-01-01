@@ -284,6 +284,9 @@ def test_generate_knobs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
     pipeline._generate(vi, tmp_path, "natural", "train")
     assert calls[-1]["tts__phonemes"] is False and "pronunciations__xin" in calls[-1]
     assert calls[-1]["language"] == '"vi"'  # JSON-quoted: bench reads knobs as YAML
+    pipeline._generate(cfg, tmp_path, "test", "test")
+    for call in calls:
+        assert yaml.safe_load(str(call["tts__models"])) == ["cartesia/sonic-3", "rime/mistv3"]
     from livekit_wakeword_bench.config import make_config
 
     nb = WakeWordConfig(wakeword="hei laivkit", language="no")  # YAML would read no as False
@@ -501,6 +504,21 @@ def test_setup_keeps_speech_without_tts_failures(
     monkeypatch.setattr(pipeline, "_check_tts_access", lambda config: None)
     zh = WakeWordConfig(wakeword="你好万事通", language="zh", data_dir=tmp_path / "data")
     assert pipeline.run_setup(zh) == [str(zh.dataset_dir / "natural")]
+
+
+def test_unsupported_language_stops_before_tts(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A language available only outside the selected models cannot use a fallback voice."""
+    from livekit.wakeword_train import pipeline
+
+    def load_voices(*, models: list[str]) -> list[object]:
+        assert models == ["cartesia/sonic-3", "rime/mistv3"]
+        return []
+
+    monkeypatch.setattr("livekit_wakeword_bench.voices.load_voices", load_voices)
+    cfg = WakeWordConfig(wakeword="hello", language="xx")
+    assert any("No TTS voice speaks 'xx'" in p for p in pipeline.check_environment(cfg))
+    with pytest.raises(pipeline.SetupError, match="No TTS voice speaks 'xx'"):
+        pipeline._check_tts_access(cfg)
 
 
 def test_setup_stops_fast_when_tts_refuses(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

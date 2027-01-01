@@ -18,11 +18,14 @@ from .config import ModelType, WakeWordConfig, is_english
 
 if TYPE_CHECKING:
     from livekit_wakeword_bench import PreviewClip
+    from livekit_wakeword_bench.voices import Voice
 
 logger = logging.getLogger(__name__)
 # progress(stage, done, total): a set being generated or a model being trained; total 0 while
 # the stage has no count (calibration, export)
 Progress = Callable[[str, int, int], None]
+# An empty model list would let bench select from its entire voice catalog.
+_TTS_MODELS = ["cartesia/sonic-3", "rime/mistv3"]
 # share of training clips with overlapping talkers (party scenes); calibration keeps the plain mix
 STANDARD_P_PARTY = 0.3
 MICRO_P_PARTY = 0.6
@@ -38,6 +41,15 @@ class SetupError(RuntimeError):
     """The environment cannot run the pipeline; the message says what to fix."""
 
 
+def _tts_voices(language: str) -> list[Voice]:
+    from livekit_wakeword_bench.voices import load_voices, voices_for_language
+
+    voices: list[Voice] = voices_for_language(load_voices(models=_TTS_MODELS), language)
+    if not voices:
+        raise SetupError(f"No TTS voice speaks {language!r} in {', '.join(_TTS_MODELS)}")
+    return voices
+
+
 def check_environment(config: WakeWordConfig, require_gpu: bool = False) -> list[str]:
     """Problems that would stop setup or training; empty when everything is in place."""
     problems = []
@@ -45,9 +57,11 @@ def check_environment(config: WakeWordConfig, require_gpu: bool = False) -> list
         problems.append("Python 3.12+ is required for dataset generation (livekit-wakeword-bench)")
     else:
         try:
-            import livekit_wakeword_bench  # noqa: F401
+            _tts_voices(config.language)
         except ImportError:
             problems.append("livekit-wakeword-bench is missing: `uv sync --extra train`")
+        except SetupError as e:
+            problems.append(str(e))
     missing = [
         k for k in ("LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET") if not os.getenv(k)
     ]
@@ -178,6 +192,7 @@ def _knobs(config: WakeWordConfig, kind: str, confusables: bool = True) -> dict[
     knobs: dict[str, Any] = {  # JSON-quoted: bench parses knobs as YAML ("no" would be False)
         "language": json.dumps(config.language),
         "cache_dir": json.dumps(str(BENCH_CACHE)),
+        "tts__models": json.dumps(_TTS_MODELS),
     }
     if config.concurrency:
         knobs["tts__concurrency"] = config.concurrency
@@ -234,11 +249,7 @@ def _check_tts_access(config: WakeWordConfig) -> None:
         return
     import asyncio
 
-    from livekit_wakeword_bench.voices import load_voices, voices_for_language
-
-    voices = voices_for_language(load_voices(), config.language)[:2]
-    if not voices:  # bench names the problem itself
-        return
+    voices = _tts_voices(config.language)[:2]
 
     async def probe(model: str, voice: str) -> str | None:
         import aiohttp
@@ -423,9 +434,9 @@ def preview_dir(config: WakeWordConfig) -> Path:
 
 
 def preview_speech(config: WakeWordConfig, n: int = 8) -> list[PreviewClip]:
-    """About `n` clean clips of the phrase, said as each training set will say it (two voices per
-    TTS provider), in `preview_dir(config)/<set>/`; earlier preview clips are replaced. A clip
-    whose request failed has no path."""
+    """Up to `n` clean clips of the phrase, with up to two voices per provider per training set.
+    Clips replace the previous preview in `preview_dir(config)/<set>/`. A failed request has no
+    clip path."""
     from livekit_wakeword_bench import preview
 
     _check_tts_access(config)
