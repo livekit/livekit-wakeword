@@ -30,7 +30,7 @@ def setup_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, list
         seen["samples"].append(cfg)
         return [
             PreviewClip(tmp_path / "01.wav", "cartesia/sonic-3", "Katie", cfg.wakeword),
-            PreviewClip(None, "xai/tts-1", "Rex", cfg.wakeword),  # failed
+            PreviewClip(None, "rime/mistv3", "Astra", cfg.wakeword),  # failed
         ]
 
     monkeypatch.setattr(pipeline, "preview_speech", preview_speech)
@@ -60,7 +60,7 @@ def test_without_a_terminal_setup_shows_samples_and_goes_on(
     assert r.exit_code == 0, r.output
     assert len(setup_env["samples"]) == 1 and len(setup_env["setup"]) == 1  # never blocks
     out = " ".join(r.output.split())
-    assert "1 samples ready" in out and "file://" in out and "1 failed: Rex" in out
+    assert "1 samples ready" in out and "file://" in out and "1 failed: Astra" in out
     assert "livekit" in out and "guessed: live + kit" in out  # the guess to check
     assert "Datasets ready" in out
 
